@@ -3,7 +3,7 @@
     "message": "Browser API Client"
   },
   "appDescription": {
-    "message": "REST client and API tester in a full browser tab: a Postman alternative with collections, OAuth 2.0 and tests. No account."
+    "message": "REST client and API tester in a full browser tab: collections, OAuth 2.0, tests and Postman import. No account."
   },
   "appLoadFailed": {
     "message": "Browser API Client could not load its saved data: $ERROR$",
