@@ -5,6 +5,7 @@ import { downloadFileName, findMatches, hexDump, type BodyKind } from '@/utils/r
 import { statusLabel } from '@/utils/http-status';
 import { tokenizeJson } from '@/utils/json-highlight';
 import { parseSetCookie } from '@/utils/set-cookie';
+import { lineOfOffset, lineStarts, marksOnLine, MAX_ROW_CHARS, ROW_HEIGHT, rowWindow, scrollForRow } from '@/utils/virtual-rows';
 import { openDialog, useApp } from '../store';
 import { cancelSend } from '../send';
 import type { ResponseData, TabRun } from '../types';
@@ -41,7 +42,10 @@ function modesFor(kind: BodyKind): Mode[] {
   }
 }
 
-/** Syntax colouring is skipped above this size to keep large responses responsive. */
+/**
+ * Above this size, pretty JSON is drawn as virtual rows, so only the lines near the viewport are in the
+ * DOM. Raw text above it is drawn as one plain block (no colouring).
+ */
 const HIGHLIGHT_LIMIT = 200 * 1024;
 const MAX_MARKS = 1000;
 
@@ -503,6 +507,22 @@ function BodyViewer({ tabId, response }: { tabId: string; response: ResponseData
 }
 
 function CodeView({ text, json, matches, current }: { text: string; json: boolean; matches: Array<[number, number]>; current: number }) {
+  if (json && text.length > HIGHLIGHT_LIMIT) return <VirtualCode text={text} matches={matches} current={current} />;
+  return <PlainCode text={text} json={json} matches={matches} current={current} />;
+}
+
+/** Colour spans for one piece of JSON text; plain and punctuation tokens stay bare text. */
+function tokenNodes(text: string): ComponentChildren[] {
+  return tokenizeJson(text).map((tok, i) =>
+    tok.type === 'plain' || tok.type === 'punct' ? tok.text : (
+      <span key={i} class={`j-${tok.type}`}>
+        {tok.text}
+      </span>
+    ),
+  );
+}
+
+function PlainCode({ text, json, matches, current }: { text: string; json: boolean; matches: Array<[number, number]>; current: number }) {
   const ref = useRef<HTMLPreElement>(null);
   useEffect(() => {
     ref.current?.querySelector('mark.is-current')?.scrollIntoView({ block: 'center' });
@@ -523,14 +543,8 @@ function CodeView({ text, json, matches, current }: { text: string; json: boolea
     });
     parts.push(text.slice(last));
     content = parts;
-  } else if (json && text.length <= HIGHLIGHT_LIMIT) {
-    content = tokenizeJson(text).map((tok, i) =>
-      tok.type === 'plain' || tok.type === 'punct' ? tok.text : (
-        <span key={i} class={`j-${tok.type}`}>
-          {tok.text}
-        </span>
-      ),
-    );
+  } else if (json) {
+    content = tokenNodes(text);
   } else {
     content = text;
   }
@@ -539,6 +553,86 @@ function CodeView({ text, json, matches, current }: { text: string; json: boolea
       {content}
     </pre>
   );
+}
+
+/**
+ * Pretty JSON above HIGHLIGHT_LIMIT: only the lines near the viewport exist in the DOM, each coloured
+ * on its own (JSON strings cannot span lines, so a line tokenises alone). Geometry: utils/virtual-rows.ts.
+ */
+function VirtualCode({ text, matches, current }: { text: string; matches: Array<[number, number]>; current: number }) {
+  const lines = useMemo(() => text.split('\n'), [text]);
+  const starts = useMemo(() => (matches.length ? lineStarts(lines) : null), [lines, matches]);
+  const ref = useRef<HTMLDivElement>(null);
+  const frame = useRef(0);
+  const [view, setView] = useState({ scroll: 0, viewport: 0 });
+
+  const read = () => {
+    const el = ref.current;
+    if (el) setView({ scroll: el.scrollTop, viewport: el.clientHeight });
+  };
+  useEffect(() => {
+    read();
+    window.addEventListener('resize', read);
+    return () => {
+      window.removeEventListener('resize', read);
+      cancelAnimationFrame(frame.current);
+    };
+  }, []);
+  // Scroll events arrive faster than frames: read the position once per frame.
+  const onScroll = () => {
+    if (!frame.current) {
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        read();
+      });
+    }
+  };
+  // Bring the current match into view, centred, as the full view does with its marks.
+  useEffect(() => {
+    const el = ref.current;
+    const hit = matches[current];
+    if (!el || !hit || !starts) return;
+    el.scrollTop = scrollForRow(lines.length, lineOfOffset(starts, hit[0]), el.clientHeight);
+    read();
+  }, [current, matches, starts, lines]);
+
+  const win = rowWindow(lines.length, view.scroll, view.viewport);
+  const rows: ComponentChildren[] = [];
+  for (let i = win.from; i < win.to; i++) {
+    rows.push(
+      <div key={i} class="bac-vrow" style={{ top: `${Math.round(view.scroll + (i - win.exact) * ROW_HEIGHT)}px` }}>
+        {rowNodes(lines[i]!, starts ? starts[i]! : -1, matches, current)}
+      </div>,
+    );
+  }
+  return (
+    <div class="bac-vcode" ref={ref} tabIndex={0} onScroll={onScroll}>
+      <div class="bac-vspacer" style={{ height: `${win.spacer}px` }}>
+        {rows}
+      </div>
+    </div>
+  );
+}
+
+/** One line of a virtual view: its colour spans, or its search marks when it has any. */
+function rowNodes(line: string, lineStart: number, matches: Array<[number, number]>, current: number): ComponentChildren {
+  const clipped = line.length > MAX_ROW_CHARS;
+  const drawn = clipped ? line.slice(0, MAX_ROW_CHARS) : line;
+  const marks = lineStart >= 0 ? marksOnLine(matches, lineStart, drawn.length) : [];
+  if (!marks.length) return [...tokenNodes(drawn), clipped ? '…' : null];
+  const parts: ComponentChildren[] = [];
+  let last = 0;
+  for (const [s, e, index] of marks) {
+    parts.push(drawn.slice(last, s));
+    parts.push(
+      <mark key={index} class={index === current ? 'is-current' : undefined}>
+        {drawn.slice(s, e)}
+      </mark>,
+    );
+    last = e;
+  }
+  parts.push(drawn.slice(last), clipped ? '…' : null);
+  return parts;
 }
 
 function TreeView({ text }: { text: string }) {
