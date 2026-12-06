@@ -131,3 +131,35 @@ describe('install and history storage', () => {
     expect(((await send({ action: 'getHistory' })) as Array<{ id: string }>).map((h) => h.id)).toEqual(['next']);
   });
 });
+
+describe('leftover header rules (a crash or reload mid-send)', () => {
+  function installDnr(ids: number[]) {
+    const removed: number[][] = [];
+    const rules = ids.map((id) => ({ id, condition: { tabIds: [5] } }));
+    (fakeBrowser as any).declarativeNetRequest = {
+      getSessionRules: vi.fn(async () => rules),
+      updateSessionRules: vi.fn(async (o: { removeRuleIds?: number[] }) => void removed.push(o.removeRuleIds ?? [])),
+    };
+    return removed;
+  }
+  afterEach(() => delete (fakeBrowser as any).declarativeNetRequest);
+
+  it('clears every session rule when the browser starts', async () => {
+    const removed = installDnr([11, 12]);
+    await loadBackground();
+    await fakeBrowser.runtime.onStartup.trigger();
+    await vi.waitFor(() => expect(removed).toEqual([[11, 12]]));
+  });
+
+  it('clears them when the extension is installed or updated', async () => {
+    const removed = installDnr([21]);
+    await loadBackground();
+    await fakeBrowser.runtime.onInstalled.trigger({ reason: 'update' } as never);
+    await vi.waitFor(() => expect(removed).toEqual([[21]]));
+  });
+
+  it('does nothing, and does not throw, where the API is absent (Firefox build)', async () => {
+    await loadBackground();
+    await expect(fakeBrowser.runtime.onStartup.trigger()).resolves.toBeDefined();
+  });
+});

@@ -42,6 +42,8 @@ export interface TabRun {
   error?: FetchFailure;
   startedAt?: number;
   warnings: string[];
+  /** Plain information shown beside the warnings (for example, headers set through the permission). */
+  notes?: string[];
   tests?: TestResult[];
   extracted?: ExtractionResult[];
   /** Where extracted values went, or why they didn't. */

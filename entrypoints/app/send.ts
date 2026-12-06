@@ -17,6 +17,7 @@ import { applyExtractions, describeAssertion, evaluateAssertions, runExtractions
 import type { ExtractionResult, ResponseSnapshot } from '@/utils/assertions';
 import { createSseParser, isEventStream, type SseEvent } from '@/utils/sse';
 import { idbGet, idbPut } from '@/utils/idb';
+import { HeaderOverrideError, removeStaleRules, splitOverrides, withHeaderOverrides, type DnrApi, type RuleScope } from '@/utils/header-override';
 import { activeVariables, findTab, getState, markWelcomed, setRun, updateRequest } from './store';
 import { closeReviewNudgeWindow, recordRequestAnswered } from '@/utils/review-nudge';
 import { beginTrace, endTrace } from './network';
@@ -73,13 +74,50 @@ async function encodeBody(body: ResolvedBody): Promise<BodyInit | undefined> {
   }
 }
 
+/**
+ * `declarativeNetRequest`, when the `declarativeNetRequestWithHostAccess` permission is granted and the
+ * browser has the API. Without it (Firefox's build does not request it) Cookie, Origin, Referer and
+ * Host stay unsendable and the request shows the old warning.
+ */
+function headerRuleApi(): DnrApi | undefined {
+  const api = (browser as unknown as { declarativeNetRequest?: DnrApi }).declarativeNetRequest;
+  return api && typeof api.updateSessionRules === 'function' && typeof api.getSessionRules === 'function' ? api : undefined;
+}
+
+export function canOverrideHeaders(): boolean {
+  return headerRuleApi() !== undefined;
+}
+
+/** This page's tab and the extension id: the fences around the one-request rule. */
+async function ruleScope(): Promise<RuleScope> {
+  let tabId: number | undefined;
+  try {
+    tabId = (await browser.tabs.getCurrent())?.id;
+  } catch {
+    // No tab context: the extension id alone fences the rule.
+  }
+  return { tabId, extensionId: browser.runtime.id };
+}
+
+/** Remove rules a previous page in this tab left behind (closed or reloaded mid-send). */
+export async function dropStaleHeaderRules(): Promise<void> {
+  const rules = headerRuleApi();
+  if (!rules) return;
+  try {
+    await removeStaleRules(rules, (await ruleScope()).tabId);
+  } catch (e) {
+    console.warn('Could not clear header rules:', e);
+  }
+}
+
 /** Resolve variables and auth, fetching an OAuth 2.0 token when the request needs one. */
 export async function prepareRequest(request: ApiRequest, variables: EnvVariable[]): Promise<ResolveResult> {
+  const canOverride = canOverrideHeaders();
   if (request.auth.type === 'oauth2' && request.auth.oauth2) {
     const token = await tokenForSend(interpolateOAuth(request.auth.oauth2, variables));
-    return resolveRequest(request, variables, { oauthToken: token });
+    return resolveRequest(request, variables, { oauthToken: token, canOverrideHeaders: canOverride });
   }
-  return resolveRequest(request, variables);
+  return resolveRequest(request, variables, { canOverrideHeaders: canOverride });
 }
 
 function concat(chunks: Uint8Array[], size: number): Uint8Array {
@@ -116,16 +154,25 @@ export async function executeResolved(resolved: ResolvedRequest, opts: ExecuteOp
 async function executeWithSignal(resolved: ResolvedRequest, opts: ExecuteOptions, signal: AbortSignal): Promise<ResponseData> {
   const t0 = performance.now();
   const body = await encodeBody(resolved.body);
-  const res = await fetch(resolved.url, {
-    method: resolved.method,
-    headers: resolved.headers,
-    body,
-    signal,
-    // The browser's cookies for the site are attached only when the user asks.
-    credentials: opts.sendCookies ? 'include' : 'omit',
-    cache: 'no-store',
-    redirect: 'follow',
-  });
+  // Cookie, Origin, Referer and Host are not fetch()'s to set: they go through a one-request rule that
+  // exists only until the response headers arrive.
+  const rules = headerRuleApi();
+  const { fetchHeaders, overrides } = rules ? splitOverrides(resolved.headers) : { fetchHeaders: resolved.headers, overrides: [] };
+  const doFetch = () =>
+    fetch(resolved.url, {
+      method: resolved.method,
+      headers: fetchHeaders,
+      body,
+      signal,
+      // The browser's cookies for the site are attached only when the user asks.
+      credentials: opts.sendCookies ? 'include' : 'omit',
+      cache: 'no-store',
+      redirect: 'follow',
+    });
+  const res =
+    rules && overrides.length
+      ? await withHeaderOverrides(rules, { url: resolved.url, method: resolved.method }, overrides, await ruleScope(), doFetch)
+      : await doFetch();
   const ttfb = performance.now() - t0;
   const headers: Array<[string, string]> = [];
   res.headers.forEach((value, name) => headers.push([name, value]));
@@ -215,6 +262,9 @@ export function runTests(request: ApiRequest, response: ResponseData): { tests: 
 }
 
 function failureOf(err: unknown, cancelled: boolean, url: string, netError?: string): FetchFailure {
+  if (err instanceof HeaderOverrideError) {
+    return { title: t('errorHeaderOverrideTitle'), detail: t('errorHeaderOverrideDetail', err.headers.join(', '), err.message) };
+  }
   if (err instanceof RequestTimeoutError) {
     return describeFetchError(err, { timedOut: true, timeoutMs: err.timeoutMs, url });
   }
@@ -261,7 +311,7 @@ export async function sendTab(tabId: string): Promise<void> {
     setRun(tabId, { state: 'error', error: { title: t('errorOAuthTitle'), detail: (e as Error).message }, warnings: [], response: previous });
     return;
   }
-  const { request: resolved, warnings, error } = prepared;
+  const { request: resolved, warnings, notes, error } = prepared;
   if (error) {
     controllers.delete(tabId);
     setRun(tabId, { state: 'error', error: { title: t('errorCannotSendTitle'), detail: error }, warnings, response: previous });
@@ -272,7 +322,7 @@ export async function sendTab(tabId: string): Promise<void> {
     setRun(tabId, { state: 'error', error: failureOf(null, true, resolved.url), warnings, response: previous });
     return;
   }
-  setRun(tabId, { state: 'sending', startedAt, warnings, response: previous });
+  setRun(tabId, { state: 'sending', startedAt, warnings, notes, response: previous });
   const t0 = performance.now();
   const trace = beginTrace(resolved.method, resolved.url);
 
@@ -282,14 +332,14 @@ export async function sendTab(tabId: string): Promise<void> {
       sendCookies: !!request.sendCookies,
       timeoutMs: getState().requestTimeout * 1000,
       onEvents: (partial) => {
-        if (findTab(tabId)) setRun(tabId, { state: 'streaming', startedAt, warnings, response: partial });
+        if (findTab(tabId)) setRun(tabId, { state: 'streaming', startedAt, warnings, notes, response: partial });
       },
     });
     const network = await endTrace(trace);
     const response: typeof executed = { ...executed, redirects: network.hops, cookies: network.cookies };
     if (findTab(tabId)) {
       const results = runTests(request, response);
-      setRun(tabId, { state: 'done', response, warnings, ...results });
+      setRun(tabId, { state: 'done', response, warnings, notes, ...results });
       if (response.size <= MAX_STORED_RESPONSE) idbPut('responses', tabId, response).catch(() => undefined);
     }
     recordHistory(request, toHistoryResponse({ ...response }), startedAt);
@@ -298,7 +348,7 @@ export async function sendTab(tabId: string): Promise<void> {
     const cancelled = controller.signal.aborted;
     const network = await endTrace(trace);
     const failure = failureOf(err, cancelled, resolved.url, network.errorCode);
-    if (findTab(tabId)) setRun(tabId, { state: 'error', error: failure, warnings, response: previous });
+    if (findTab(tabId)) setRun(tabId, { state: 'error', error: failure, warnings, notes, response: previous });
     if (!cancelled) {
       recordHistory(
         request,

@@ -340,6 +340,12 @@ kbd {
   color: var(--warn-text);
 }
 
+.bac-notice-info {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+
 .bac-spinner {
   display: inline-block;
   width: 10px;

@@ -1,6 +1,17 @@
 import type { Browser } from 'wxt/browser';
+import { removeAllRules, type DnrApi } from '@/utils/header-override';
 
 export default defineBackground(() => {
+  // Session rules that set Cookie, Origin, Referer and Host last for one request (utils/header-override.ts).
+  // A crash or a reload mid-send can leave one behind, so start clean: this feature owns every session rule.
+  const clearHeaderRules = () => {
+    const dnr = (browser as unknown as { declarativeNetRequest?: DnrApi }).declarativeNetRequest;
+    if (!dnr || typeof dnr.getSessionRules !== 'function') return;
+    removeAllRules(dnr).catch((err) => console.warn('Could not clear header rules:', err));
+  };
+  browser.runtime.onStartup.addListener(clearHeaderRules);
+  browser.runtime.onInstalled.addListener(clearHeaderRules);
+
   // Set defaults on install
   browser.runtime.onInstalled.addListener(async (details) => {
     if (details.reason === 'install') {
