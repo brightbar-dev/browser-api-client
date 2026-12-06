@@ -25,7 +25,7 @@ function fakeDnr(opts: { failAdd?: Error } = {}) {
   return { api, rules, calls };
 }
 
-const scope = { tabId: 41, extensionId: 'abcdefghijklmnopabcdefghijklmnop' };
+const scope = { tabId: 41, initiatorHost: 'abcdefghijklmnopabcdefghijklmnop' };
 const req = { url: 'https://api.example.com/items?a=1', method: 'POST' };
 
 describe('isOverridableHeader', () => {
@@ -99,7 +99,7 @@ describe('buildOverrideRule', () => {
   });
 
   it('never uses TAB_ID_NONE: a rule without a real tab id is fenced by the extension alone', () => {
-    const rule = buildOverrideRule(1, req, [{ header: 'Host', value: 'h' }], { tabId: -1, extensionId: 'ext' });
+    const rule = buildOverrideRule(1, req, [{ header: 'Host', value: 'h' }], { tabId: -1, initiatorHost: 'ext' });
     expect(rule.condition.tabIds).toBeUndefined();
     expect(rule.condition.initiatorDomains).toEqual(['ext']);
   });
@@ -199,8 +199,8 @@ describe('stale rules', () => {
   async function seed(api: DnrApi) {
     await api.updateSessionRules({
       addRules: [
-        buildOverrideRule(1, req, [{ header: 'Cookie', value: 'a' }], { tabId: 41, extensionId: 'e' }),
-        buildOverrideRule(2, req, [{ header: 'Cookie', value: 'b' }], { tabId: 42, extensionId: 'e' }),
+        buildOverrideRule(1, req, [{ header: 'Cookie', value: 'a' }], { tabId: 41, initiatorHost: 'e' }),
+        buildOverrideRule(2, req, [{ header: 'Cookie', value: 'b' }], { tabId: 42, initiatorHost: 'e' }),
       ],
     });
   }

@@ -208,8 +208,8 @@ describe('executeResolved — Cookie, Origin, Referer and Host go through a one-
   it('dropStaleHeaderRules removes a rule a closed page left for this tab only', async () => {
     installDnr();
     const { buildOverrideRule } = await import('../utils/header-override');
-    rules.set(1, buildOverrideRule(1, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 77, extensionId: 'e' }));
-    rules.set(2, buildOverrideRule(2, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 78, extensionId: 'e' }));
+    rules.set(1, buildOverrideRule(1, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 77, initiatorHost: 'e' }));
+    rules.set(2, buildOverrideRule(2, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 78, initiatorHost: 'e' }));
     const { dropStaleHeaderRules } = await import('../entrypoints/app/send');
     await dropStaleHeaderRules();
     expect([...rules.keys()]).toEqual([2]);

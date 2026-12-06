@@ -96,7 +96,7 @@ async function ruleScope(): Promise<RuleScope> {
   } catch {
     // No tab context: the extension id alone fences the rule.
   }
-  return { tabId, extensionId: browser.runtime.id };
+  return { tabId, initiatorHost: new URL(browser.runtime.getURL('/')).host };
 }
 
 /** Remove rules a previous page in this tab left behind (closed or reloaded mid-send). */

@@ -76,8 +76,11 @@ export interface DnrApi {
 export interface RuleScope {
   /** The app tab's id; a rule only ever matches requests made from this tab. */
   tabId?: number;
-  /** This extension's id (the `initiatorDomains` entry), as a second fence. */
-  extensionId?: string;
+  /**
+   * The host of this extension's own pages (the `initiatorDomains` entry), as a second fence: the extension id in
+   * Chrome, an internal UUID in Firefox (where `runtime.id` is the add-on id, which is not a valid domain).
+   */
+  initiatorHost?: string;
 }
 
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
@@ -107,7 +110,7 @@ export function buildOverrideRule(
     resourceTypes: ['xmlhttprequest'],
   };
   if (scope.tabId !== undefined && scope.tabId >= 0) condition.tabIds = [scope.tabId];
-  if (scope.extensionId) condition.initiatorDomains = [scope.extensionId];
+  if (scope.initiatorHost) condition.initiatorDomains = [scope.initiatorHost];
   return {
     id,
     priority: 1,
