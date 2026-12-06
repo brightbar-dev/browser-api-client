@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.7.1...browser-api-client-v0.8.0) (2026-12-06)
+
+
+### Features
+
+* send Cookie, Origin, Referer and Host through a one-request declarativeNetRequest rule ([#54](https://github.com/brightbar-dev/browser-api-client/issues/54)) ([a18be1f](https://github.com/brightbar-dev/browser-api-client/commit/a18be1fae0ec1ec32bf5175f54491fdea63fad7f))
+
+
+### Bug Fixes
+
+* describe the client by what it does, not as a Postman alternative ([#56](https://github.com/brightbar-dev/browser-api-client/issues/56)) ([864a55d](https://github.com/brightbar-dev/browser-api-client/commit/864a55db29e22dce2058d1d08d67b9cfc98955f2))
+
 ## [0.7.1](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.7.0...browser-api-client-v0.7.1) (2026-12-06)
 
 
