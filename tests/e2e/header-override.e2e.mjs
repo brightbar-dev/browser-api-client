@@ -143,13 +143,35 @@ try {
   check('redirect: the first hop carried them', one(first, 'cookie') === 'stays=home' && one(first, 'origin') === 'https://app.example.com', JSON.stringify(first?.headers));
   check('redirect: the next hop did not get the Cookie', final !== undefined && one(final, 'cookie') === undefined, JSON.stringify(final?.headers));
 
-  // 7. Startup clean-up: a rule left by a crashed page is removed when the browser starts (onStartup/onInstalled).
-  await p.evaluate(() => chrome.declarativeNetRequest.updateSessionRules({ addRules: [{ id: 4242, priority: 1, action: { type: 'modifyHeaders', requestHeaders: [{ header: 'cookie', operation: 'set', value: 'stale' }] }, condition: { urlFilter: '|http://never.invalid/|', resourceTypes: ['xmlhttprequest'] } }] }));
-  check('a stale rule can exist', (await ruleCount()) === 1);
+  // 6b. URLs the browser rewrites before it sends them: the rule must still match what goes on the wire.
+  for (const [label, typed, wire] of [
+    ['a bare origin (gains its /)', BASE.replace('http://', 'HTTP://'), '/'],
+    ['spaces, non-ASCII and a fragment in the query', `${BASE}/norm?q=a b&n=é#frag`, '/norm?q=a%20b&n=%C3%A9'],
+    ['dot segments in the path', `${BASE}/a/../norm2?x=1`, '/norm2?x=1'],
+  ]) {
+    const before = seen.length;
+    await importCurl(`curl '${typed}' -H 'Cookie: n=${label.length}'`);
+    await send.click();
+    await p.waitForTimeout(1000);
+    const hit = seen.slice(before).find((h) => h.url === wire);
+    check(`normalisation: ${label} still gets its Cookie`, one(hit, 'cookie') === `n=${label.length}`, JSON.stringify(seen.slice(before).map((h) => [h.url, h.headers.cookie])));
+  }
+  check('normalisation: no rule left', (await ruleCount()) === 0);
+
+  // 7. The page-load sweep: a reload removes the rule a previous page of this tab left behind, and only that one.
+  //    (The browser-start clean-up in the background is covered by tests/background-open.test.ts.)
+  await p.evaluate(async () => {
+    const tab = await chrome.tabs.getCurrent();
+    const rule = (id, tabIds) => ({ id, priority: 1, action: { type: 'modifyHeaders', requestHeaders: [{ header: 'cookie', operation: 'set', value: 'stale' }] }, condition: { urlFilter: '|http://never.invalid/|', resourceTypes: ['xmlhttprequest'], ...(tabIds ? { tabIds } : {}) } });
+    await chrome.declarativeNetRequest.updateSessionRules({ addRules: [rule(4242, [tab.id]), rule(4243, [tab.id + 100000])] });
+  });
+  check('two leftover rules exist (this tab’s and another tab’s)', (await ruleCount()) === 2);
   await p.reload();
   await url.waitFor();
-  check('reloading the page leaves other tabs’ rules alone', (await ruleCount()) === 1);
-  await p.evaluate(() => chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [4242] }));
+  await p.waitForTimeout(500);
+  const left = await p.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).map((r) => r.id));
+  check('reload removes this tab’s leftover rule and leaves the other tab’s', JSON.stringify(left) === '[4243]', JSON.stringify(left));
+  await p.evaluate(() => chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [4243] }));
 
   check('no page errors', errors.length === 0, errors.join(' | '));
 } finally {

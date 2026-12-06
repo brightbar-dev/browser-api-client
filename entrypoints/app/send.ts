@@ -17,7 +17,7 @@ import { applyExtractions, describeAssertion, evaluateAssertions, runExtractions
 import type { ExtractionResult, ResponseSnapshot } from '@/utils/assertions';
 import { createSseParser, isEventStream, type SseEvent } from '@/utils/sse';
 import { idbGet, idbPut } from '@/utils/idb';
-import { HeaderOverrideError, removeStaleRules, splitOverrides, withHeaderOverrides, type DnrApi, type RuleScope } from '@/utils/header-override';
+import { HeaderOverrideError, removeStaleRules, requestHref, splitOverrides, withHeaderOverrides, type DnrApi, type RuleScope } from '@/utils/header-override';
 import { activeVariables, findTab, getState, markWelcomed, setRun, updateRequest } from './store';
 import { closeReviewNudgeWindow, recordRequestAnswered } from '@/utils/review-nudge';
 import { beginTrace, endTrace } from './network';
@@ -76,7 +76,7 @@ async function encodeBody(body: ResolvedBody): Promise<BodyInit | undefined> {
 
 /**
  * `declarativeNetRequest`, when the `declarativeNetRequestWithHostAccess` permission is granted and the
- * browser has the API. Without it (Firefox's build does not request it) Cookie, Origin, Referer and
+ * browser has the API (Chrome; Firefox 113+). Without it (an older Firefox) Cookie, Origin, Referer and
  * Host stay unsendable and the request shows the old warning.
  */
 function headerRuleApi(): DnrApi | undefined {
@@ -99,15 +99,21 @@ async function ruleScope(): Promise<RuleScope> {
   return { tabId, initiatorHost: new URL(browser.runtime.getURL('/')).host };
 }
 
+/** The page-load sweep; a send that needs a rule waits for it, so the sweep can never delete the send's own rule. */
+let staleSweep: Promise<void> = Promise.resolve();
+
 /** Remove rules a previous page in this tab left behind (closed or reloaded mid-send). */
-export async function dropStaleHeaderRules(): Promise<void> {
+export function dropStaleHeaderRules(): Promise<void> {
   const rules = headerRuleApi();
-  if (!rules) return;
-  try {
-    await removeStaleRules(rules, (await ruleScope()).tabId);
-  } catch (e) {
-    console.warn('Could not clear header rules:', e);
-  }
+  if (!rules) return Promise.resolve();
+  staleSweep = (async () => {
+    try {
+      await removeStaleRules(rules, (await ruleScope()).tabId);
+    } catch (e) {
+      console.warn('Could not clear header rules:', e);
+    }
+  })();
+  return staleSweep;
 }
 
 /** Resolve variables and auth, fetching an OAuth 2.0 token when the request needs one. */
@@ -158,8 +164,11 @@ async function executeWithSignal(resolved: ResolvedRequest, opts: ExecuteOptions
   // exists only until the response headers arrive.
   const rules = headerRuleApi();
   const { fetchHeaders, overrides } = rules ? splitOverrides(resolved.headers) : { fetchHeaders: resolved.headers, overrides: [] };
+  // Chrome matches the rule against the URL it is given, fragment included, though the fragment never goes on the
+  // wire (measured, Chrome 156: an end-anchored rule missed `…#frag`). With a rule in play, give fetch the URL without it.
+  const target = rules && overrides.length ? requestHref(resolved.url) : resolved.url;
   const doFetch = () =>
-    fetch(resolved.url, {
+    fetch(target, {
       method: resolved.method,
       headers: fetchHeaders,
       body,
@@ -171,7 +180,9 @@ async function executeWithSignal(resolved: ResolvedRequest, opts: ExecuteOptions
     });
   const res =
     rules && overrides.length
-      ? await withHeaderOverrides(rules, { url: resolved.url, method: resolved.method }, overrides, await ruleScope(), doFetch)
+      ? await staleSweep.then(async () =>
+          withHeaderOverrides(rules, { url: target, method: resolved.method }, overrides, await ruleScope(), doFetch, signal),
+        )
       : await doFetch();
   const ttfb = performance.now() - t0;
   const headers: Array<[string, string]> = [];

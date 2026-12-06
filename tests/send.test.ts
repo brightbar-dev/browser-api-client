@@ -160,6 +160,25 @@ describe('executeResolved — Cookie, Origin, Referer and Host go through a one-
     expect(lastInit().headers).toEqual([['Accept', 'application/json'], ['Content-Length', '9']]);
   });
 
+  it('hands fetch the URL without its fragment when a rule is in play, so the rule matches', async () => {
+    installDnr();
+    let during: Rule[] = [];
+    mockFetch(async () => {
+      during = [...rules.values()];
+      return new Response('ok');
+    });
+    await executeResolved({ ...withSpecial(), url: 'https://api.example.com/items?a=1#section' }, opts());
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('https://api.example.com/items?a=1');
+    expect(during[0]!.condition.urlFilter).toBe('|https://api.example.com/items?a=1|');
+  });
+
+  it('leaves the URL alone when no header needs a rule', async () => {
+    installDnr();
+    mockFetch(async () => new Response('ok'));
+    await executeResolved(resolved({ url: 'https://api.example.com/items#section' }), opts());
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('https://api.example.com/items#section');
+  });
+
   it('removes the rule when the request fails', async () => {
     installDnr();
     mockFetch(async () => {
@@ -203,6 +222,33 @@ describe('executeResolved — Cookie, Origin, Referer and Host go through a one-
     mockFetch(async () => new Response('ok'));
     await executeResolved(withSpecial(), opts());
     expect(lastInit().headers).toEqual(withSpecial().headers);
+  });
+
+  it('a send made right after page load is not undone by the stale sweep', async () => {
+    installDnr();
+    const { buildOverrideRule } = await import('../utils/header-override');
+    rules.set(1, buildOverrideRule(1, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 77, initiatorHost: 'e' }));
+    const sweepRead = (fakeBrowser as any).declarativeNetRequest.getSessionRules;
+    let release!: () => void;
+    (fakeBrowser as any).declarativeNetRequest.getSessionRules = async () => {
+      const snapshot = await sweepRead();
+      await new Promise<void>((r) => (release = r));
+      return snapshot;
+    };
+    let during: number[] = [];
+    mockFetch(async () => {
+      during = [...rules.keys()];
+      return new Response('ok');
+    });
+    const { dropStaleHeaderRules } = await import('../entrypoints/app/send');
+    const sweep = dropStaleHeaderRules();
+    const sending = executeResolved(withSpecial(), opts());
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fetchMock).not.toHaveBeenCalled(); // the send waits for the sweep
+    release();
+    await Promise.all([sweep, sending]);
+    expect(during).toHaveLength(1);
+    expect(during).not.toContain(1);
   });
 
   it('dropStaleHeaderRules removes a rule a closed page left for this tab only', async () => {

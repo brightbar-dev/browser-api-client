@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  HeaderOverrideError, buildOverrideRule, exactUrlCondition, isOverridableHeader, removeAllRules, removeStaleRules,
+  HeaderOverrideError, buildOverrideRule, exactUrlCondition, isOverridableHeader, removeAllRules, removeStaleRules, requestHref,
   splitOverrides, withHeaderOverrides, type DnrApi, type SessionRule,
 } from '../utils/header-override';
 
@@ -72,6 +72,25 @@ describe('exactUrlCondition', () => {
       expect(re.test(url.replace('a.example', 'aXexample'))).toBe(false);
     },
   );
+});
+
+describe('requestHref — the URL as the browser matches it', () => {
+  it.each([
+    ['https://api.example.com', 'https://api.example.com/'],
+    ['HTTPS://API.Example.COM/Path', 'https://api.example.com/Path'],
+    ['https://a.example/p?q=a b&n=é#frag', 'https://a.example/p?q=a%20b&n=%C3%A9'],
+    ['https://a.example/x/../y', 'https://a.example/y'],
+    ['https://bücher.example/', 'https://xn--bcher-kva.example/'],
+    ['http://127.0.0.1:8080/a#b', 'http://127.0.0.1:8080/a'],
+  ])('%s → %s', (typed, wire) => expect(requestHref(typed)).toBe(wire));
+
+  it('keeps a string that does not parse, minus the fragment', () => {
+    expect(requestHref('not a url#x')).toBe('not a url');
+  });
+
+  it('makes the rule match the bare origin the browser requests as ".../"', () => {
+    expect(exactUrlCondition('https://api.example.com').urlFilter).toBe('|https://api.example.com/|');
+  });
 });
 
 describe('buildOverrideRule', () => {
@@ -179,6 +198,41 @@ describe('withHeaderOverrides — the rule lives exactly as long as the send', (
     expect(order).toEqual(['start a', 'end a', 'start b', 'end b']);
     expect(peak).toBe(1);
     expect(rules.size).toBe(0);
+  });
+
+  it('stops waiting for its turn when cancelled, without sending or touching rules, and later sends still queue', async () => {
+    const { api, rules } = fakeDnr();
+    const events: string[] = [];
+    let finishA!: () => void;
+    const a = withHeaderOverrides(api, req, overrides, scope, () => new Promise<void>((r) => { events.push('start a'); finishA = r; }));
+    await new Promise((r) => setTimeout(r, 5));
+    const controller = new AbortController();
+    const b = withHeaderOverrides(api, req, overrides, scope, async () => { events.push('start b'); }, controller.signal);
+    const c = withHeaderOverrides(api, req, overrides, scope, async () => { events.push('start c'); });
+    await new Promise((r) => setTimeout(r, 5));
+    controller.abort();
+    await expect(b).rejects.toThrow();
+    expect(events).toEqual(['start a']);
+    expect(rules.size).toBe(1);
+    finishA();
+    await Promise.all([a, c]);
+    expect(events).toEqual(['start a', 'start c']);
+    expect(rules.size).toBe(0);
+  });
+
+  it('does not start at all when the signal is already aborted while it would have to wait', async () => {
+    const { api, calls } = fakeDnr();
+    let finishA!: () => void;
+    const a = withHeaderOverrides(api, req, overrides, scope, () => new Promise<void>((r) => { finishA = r; }));
+    await new Promise((r) => setTimeout(r, 5));
+    const controller = new AbortController();
+    controller.abort();
+    let ran = false;
+    await expect(withHeaderOverrides(api, req, overrides, scope, async () => { ran = true; }, controller.signal)).rejects.toThrow();
+    expect(ran).toBe(false);
+    finishA();
+    await a;
+    expect(calls.filter((c) => c.addRules).length).toBe(1);
   });
 
   it('lets sends to different URLs run together', async () => {

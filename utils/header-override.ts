@@ -83,6 +83,21 @@ export interface RuleScope {
   initiatorHost?: string;
 }
 
+/**
+ * The URL as the browser puts it on the wire and matches rules against it: parsed and re-serialised (`https://a.b`
+ * gains its `/`, a host is lower-cased and an IDN host becomes punycode, spaces and non-ASCII are percent-encoded),
+ * without the fragment. A string that does not parse is used as it is.
+ */
+export function requestHref(url: string): string {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    return u.href;
+  } catch {
+    return url.split('#')[0]!;
+  }
+}
+
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
 
 /**
@@ -91,7 +106,7 @@ const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
  * contains one is matched with an escaped, fully anchored `regexFilter` instead.
  */
 export function exactUrlCondition(url: string): Pick<SessionRule['condition'], 'urlFilter' | 'regexFilter' | 'isUrlFilterCaseSensitive'> {
-  const noFragment = url.split('#')[0]!;
+  const noFragment = requestHref(url);
   if (/[*^|]/.test(noFragment)) {
     return { regexFilter: `^${noFragment.replace(REGEX_SPECIALS, '\\$&')}$`, isUrlFilterCaseSensitive: true };
   }
@@ -131,17 +146,41 @@ export function newRuleId(): number {
 // would match both requests, and only one header value could win. Each waits for the earlier one.
 const turns = new Map<string, Promise<void>>();
 
-async function takeTurn(key: string): Promise<() => void> {
+async function takeTurn(key: string, signal?: AbortSignal): Promise<() => void> {
   const previous = turns.get(key) ?? Promise.resolve();
   let release!: () => void;
   const mine = new Promise<void>((resolve) => (release = resolve));
   const chain = previous.then(() => mine);
   turns.set(key, chain);
-  await previous;
-  return () => {
+  const done = () => {
     release();
     if (turns.get(key) === chain) turns.delete(key);
   };
+  if (signal) {
+    // A send that is cancelled (or times out) while it waits stops waiting. Later sends still queue behind
+    // the earlier one, because `chain` only resolves after `previous` does.
+    let onAbort!: () => void;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      await Promise.race([previous, aborted]);
+    } catch (e) {
+      done();
+      throw e;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+    if (signal.aborted) {
+      done();
+      throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+    }
+  } else {
+    await previous;
+  }
+  return done;
 }
 
 export class HeaderOverrideError extends Error {
@@ -156,7 +195,7 @@ export class HeaderOverrideError extends Error {
 /**
  * Add the rule for this one request, run `send` (which must resolve once the browser has sent the
  * request and received its response headers), then remove the rule, whether `send` resolved,
- * threw or was cancelled. If the browser refuses the rule, nothing is sent and a
+ * threw or was cancelled. `signal` ends the wait for an earlier send to the same URL. If the browser refuses the rule, nothing is sent and a
  * `HeaderOverrideError` names the headers and the reason.
  */
 export async function withHeaderOverrides<T>(
@@ -165,9 +204,10 @@ export async function withHeaderOverrides<T>(
   overrides: HeaderSplit['overrides'],
   scope: RuleScope,
   send: () => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (overrides.length === 0) return send();
-  const done = await takeTurn(`${request.method.toUpperCase()} ${request.url.split('#')[0]}`);
+  const done = await takeTurn(`${request.method.toUpperCase()} ${requestHref(request.url)}`, signal);
   const id = newRuleId();
   try {
     try {
