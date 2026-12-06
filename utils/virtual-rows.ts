@@ -15,8 +15,23 @@ export const ROW_HEIGHT = 20;
 export const MAX_SPACER_PX = 8_000_000;
 /** Rows rendered beyond each edge of the viewport. */
 export const OVERSCAN = 15;
-/** Characters of one line that are drawn; the copy and the download still carry the whole line. */
+/**
+ * Longest line a row may hold. A body with a longer line keeps the single-block view, so no text is
+ * clipped (rows are one fixed-height line each; a clipped row would hide part of the body in Pretty).
+ */
 export const MAX_ROW_CHARS = 10_000;
+
+/** True when every line of `text` fits in one row (no line longer than `maxChars`). */
+export function rowsFit(text: string, maxChars = MAX_ROW_CHARS): boolean {
+  let start = 0;
+  while (start <= text.length) {
+    let end = text.indexOf('\n', start);
+    if (end < 0) end = text.length;
+    if (end - start > maxChars) return false;
+    start = end + 1;
+  }
+  return true;
+}
 
 export interface RowWindow {
   /** Spacer height in px: the scrollable height of the list. */

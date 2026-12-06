@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { prettyJson } from '../utils/request';
 import { findMatches } from '../utils/response';
-import { lineOfOffset, lineStarts, marksOnLine, MAX_SPACER_PX, OVERSCAN, ROW_HEIGHT, rowWindow, scrollForRow } from '../utils/virtual-rows';
+import { lineOfOffset, lineStarts, marksOnLine, MAX_SPACER_PX, OVERSCAN, ROW_HEIGHT, rowsFit, rowWindow, scrollForRow } from '../utils/virtual-rows';
+
+describe('rowsFit', () => {
+  it('accepts lines up to the limit and rejects a longer line wherever it sits', () => {
+    expect(rowsFit('')).toBe(true);
+    expect(rowsFit('a\nbb\n')).toBe(true);
+    expect(rowsFit('x'.repeat(10) + '\n' + 'y'.repeat(10), 10)).toBe(true);
+    expect(rowsFit('x'.repeat(11), 10)).toBe(false);
+    expect(rowsFit('a\n' + 'y'.repeat(11) + '\nb', 10)).toBe(false);
+    expect(rowsFit('a\nb\n' + 'z'.repeat(11), 10)).toBe(false);
+  });
+});
 
 /** A deterministic ~2.7 MB JSON array, the size of the large-body probe in docs/competitive/competitive-2026-12/api.md. */
 function largeBody(): string {

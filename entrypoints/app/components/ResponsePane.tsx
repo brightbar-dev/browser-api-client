@@ -5,7 +5,7 @@ import { downloadFileName, findMatches, hexDump, type BodyKind } from '@/utils/r
 import { statusLabel } from '@/utils/http-status';
 import { tokenizeJson } from '@/utils/json-highlight';
 import { parseSetCookie } from '@/utils/set-cookie';
-import { lineOfOffset, lineStarts, marksOnLine, MAX_ROW_CHARS, ROW_HEIGHT, rowWindow, scrollForRow } from '@/utils/virtual-rows';
+import { lineOfOffset, lineStarts, marksOnLine, ROW_HEIGHT, rowsFit, rowWindow, scrollForRow } from '@/utils/virtual-rows';
 import { openDialog, useApp } from '../store';
 import { cancelSend } from '../send';
 import type { ResponseData, TabRun } from '../types';
@@ -507,7 +507,9 @@ function BodyViewer({ tabId, response }: { tabId: string; response: ResponseData
 }
 
 function CodeView({ text, json, matches, current }: { text: string; json: boolean; matches: Array<[number, number]>; current: number }) {
-  if (json && text.length > HIGHLIGHT_LIMIT) return <VirtualCode text={text} matches={matches} current={current} />;
+  // Virtual rows need every line to fit one row; a body with a longer line keeps the single block.
+  const rows = useMemo(() => json && text.length > HIGHLIGHT_LIMIT && rowsFit(text), [json, text]);
+  if (rows) return <VirtualCode text={text} matches={matches} current={current} />;
   return <PlainCode text={text} json={json} matches={matches} current={current} />;
 }
 
@@ -559,7 +561,9 @@ function PlainCode({ text, json, matches, current }: { text: string; json: boole
  * Pretty JSON above HIGHLIGHT_LIMIT: only the lines near the viewport exist in the DOM, each coloured
  * on its own (JSON strings cannot span lines, so a line tokenises alone). Geometry: utils/virtual-rows.ts.
  */
-function VirtualCode({ text, matches, current }: { text: string; matches: Array<[number, number]>; current: number }) {
+function VirtualCode({ text, matches: allMatches, current }: { text: string; matches: Array<[number, number]>; current: number }) {
+  // Only the first MAX_MARKS matches are marked, as in the plain view: Next and Previous reach no others.
+  const matches = useMemo(() => allMatches.slice(0, MAX_MARKS), [allMatches]);
   const lines = useMemo(() => text.split('\n'), [text]);
   const starts = useMemo(() => (matches.length ? lineStarts(lines) : null), [lines, matches]);
   const ref = useRef<HTMLDivElement>(null);
@@ -572,9 +576,12 @@ function VirtualCode({ text, matches, current }: { text: string; matches: Array<
   };
   useEffect(() => {
     read();
-    window.addEventListener('resize', read);
+    // The splitter resizes this pane without any window event, so watch the element itself.
+    const el = ref.current;
+    const observer = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(read) : null;
+    if (el) observer?.observe(el);
     return () => {
-      window.removeEventListener('resize', read);
+      observer?.disconnect();
       cancelAnimationFrame(frame.current);
     };
   }, []);
@@ -616,22 +623,20 @@ function VirtualCode({ text, matches, current }: { text: string; matches: Array<
 
 /** One line of a virtual view: its colour spans, or its search marks when it has any. */
 function rowNodes(line: string, lineStart: number, matches: Array<[number, number]>, current: number): ComponentChildren {
-  const clipped = line.length > MAX_ROW_CHARS;
-  const drawn = clipped ? line.slice(0, MAX_ROW_CHARS) : line;
-  const marks = lineStart >= 0 ? marksOnLine(matches, lineStart, drawn.length) : [];
-  if (!marks.length) return [...tokenNodes(drawn), clipped ? '…' : null];
+  const marks = lineStart >= 0 ? marksOnLine(matches, lineStart, line.length) : [];
+  if (!marks.length) return tokenNodes(line);
   const parts: ComponentChildren[] = [];
   let last = 0;
   for (const [s, e, index] of marks) {
-    parts.push(drawn.slice(last, s));
+    parts.push(line.slice(last, s));
     parts.push(
       <mark key={index} class={index === current ? 'is-current' : undefined}>
-        {drawn.slice(s, e)}
+        {line.slice(s, e)}
       </mark>,
     );
     last = e;
   }
-  parts.push(drawn.slice(last), clipped ? '…' : null);
+  parts.push(line.slice(last));
   return parts;
 }
 
