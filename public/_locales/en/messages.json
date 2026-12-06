@@ -1243,6 +1243,10 @@
     "message": "Warnings",
     "description": "Response: accessible label of the warnings list"
   },
+  "responseNotesLabel": {
+    "message": "Notes",
+    "description": "Response: accessible label of the notes list (information about how the request was sent, not a problem)"
+  },
   "responseWelcomeTitle": {
     "message": "Welcome to Browser API Client",
     "description": "First run: welcome title"
@@ -2309,6 +2313,22 @@
       }
     }
   },
+  "errorHeaderOverrideTitle": {
+    "message": "A header could not be set",
+    "description": "Response error title: the browser refused the one-request rule that sets Cookie, Origin, Referer or Host"
+  },
+  "errorHeaderOverrideDetail": {
+    "message": "The browser refused to set $NAMES$ on this request ($REASON$). Nothing was sent.",
+    "description": "Response error detail; placeholders are the header names and the browser’s message",
+    "placeholders": {
+      "names": {
+        "content": "$1"
+      },
+      "reason": {
+        "content": "$2"
+      }
+    }
+  },
   "errorOAuthTitle": {
     "message": "Couldn’t get an OAuth 2.0 access token",
     "description": "Response error title"
@@ -2528,6 +2548,15 @@
     "description": "Warning above the response",
     "placeholders": {
       "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "noteHeaderOverride": {
+    "message": "Sent as written: $NAMES$. Browsers stop page scripts from setting Cookie, Origin, Referer and Host, so Browser API Client sets them for you on this one request only, and only on sites it already has access to. It reads nothing and changes no other traffic, and it adds no new install warning.",
+    "description": "Note above the response when a request carries Cookie, Origin, Referer or Host (set through the declarativeNetRequestWithHostAccess permission). The placeholder is the header names.",
+    "placeholders": {
+      "names": {
         "content": "$1"
       }
     }

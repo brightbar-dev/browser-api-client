@@ -123,6 +123,50 @@ describe('resolveRequest — headers', () => {
     },
   );
 
+  describe('with the header-override permission (canOverrideHeaders)', () => {
+    const can = { canOverrideHeaders: true };
+
+    it.each(['Cookie', 'origin', 'Referer', 'HOST'])('%s gets one explanatory note instead of the "will not be sent" warning', name => {
+      const r = resolveRequest(req({ headers: [kv(name, 'x')] }), [], can);
+      expect(r.error).toBeUndefined();
+      expect(r.warnings).toEqual([]);
+      expect(r.notes).toHaveLength(1);
+      expect(r.notes[0]).toContain(`Sent as written: ${name}.`);
+      expect(r.request.headers).toEqual([[name, 'x']]);
+    });
+
+    it('names each header once, however many times it repeats', () => {
+      const r = resolveRequest(req({ headers: [kv('Cookie', 'a=1'), kv('cookie', 'b=2'), kv('Origin', 'o')] }), [], can);
+      expect(r.notes).toHaveLength(1);
+      expect(r.notes[0]).toContain('Sent as written: Cookie, Origin.');
+    });
+
+    it('says what it does, what it cannot do, and that it adds no install warning', () => {
+      const [note] = resolveRequest(req({ headers: [kv('Cookie', 'a')] }), [], can).notes;
+      expect(note).toContain('Browsers stop page scripts from setting Cookie, Origin, Referer and Host');
+      expect(note).toContain('this one request only');
+      expect(note).toContain('only on sites it already has access to');
+      expect(note).toContain('reads nothing and changes no other traffic');
+      expect(note).toContain('adds no new install warning');
+    });
+
+    it('still warns about headers the rule cannot set', () => {
+      const r = resolveRequest(req({ headers: [kv('Content-Length', '1'), kv('Sec-Fetch-Mode', 'x'), kv('Cookie', 'a')] }), [], can);
+      expect(r.warnings).toEqual([
+        'The browser does not let extensions set the Content-Length header, so it will not be sent.',
+        'The browser does not let extensions set the Sec-Fetch-Mode header, so it will not be sent.',
+      ]);
+      expect(r.notes).toHaveLength(1);
+    });
+
+    it('has no note when a request carries none of them, and keeps the old warning without the permission', () => {
+      expect(resolveRequest(req({ headers: [kv('Accept', '*/*')] }), [], can).notes).toEqual([]);
+      const without = resolveRequest(req({ headers: [kv('Cookie', 'a')] }), []);
+      expect(without.notes).toEqual([]);
+      expect(without.warnings).toEqual(['The browser does not let extensions set the Cookie header, so it will not be sent.']);
+    });
+  });
+
   it('sets error for an invalid header name', () => {
     const r = resolveRequest(req({ headers: [kv('X Bad Name', 'v')] }), []);
     expect(r.error).toBe('"X Bad Name" is not a valid header name.');

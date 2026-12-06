@@ -72,6 +72,13 @@ export function ResponsePane({ tabId }: { tabId: string }) {
           ))}
         </ul>
       )}
+      {run && run.notes && run.notes.length > 0 && (
+        <ul class="bac-notice bac-notice-info bac-warnings" aria-label={t('responseNotesLabel')}>
+          {run.notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
       {run?.state === 'error' && run.error && (
         <div class="bac-error-card" role="alert">
           <h2>{run.error.title}</h2>

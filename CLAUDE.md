@@ -11,7 +11,8 @@ Built with [WXT](https://wxt.dev/) — builds for Chrome (MV3) and Firefox (MV2)
 - **entrypoints/options/** — Settings page (theme, history limit, backup export/import through `utils/backup.ts`).
 - **utils/request.ts** — Request model (body modes: none, JSON, x-www-form-urlencoded, multipart, raw text, binary file, GraphQL), resolved-request types, formatting.
 - **utils/url.ts** — Raw-text URL ⇄ query params sync, scheme defaulting (`http://` for local hosts, `https://` otherwise).
-- **utils/resolve.ts** — Turns an editable request into exactly what is sent: variables, auth, Content-Type, forbidden-header and body warnings.
+- **utils/resolve.ts** — Turns an editable request into exactly what is sent: variables, auth, Content-Type, forbidden-header and body warnings. With `canOverrideHeaders` (the permission is present) Cookie, Origin, Referer and Host get a `notes` entry explaining how they are sent instead of the "will not be sent" warning.
+- **utils/header-override.ts** — Sends the headers fetch drops: one `declarativeNetRequest` SESSION rule (`modifyHeaders`, `set`) scoped to the request's exact URL and method, `xmlhttprequest`, the app tab's id and the extension's host (`initiatorDomains`), added just before `fetch()` and removed when the response headers arrive (also on error and cancel). Same-URL sends take turns; leftovers are cleared at browser start (background) and per tab at page load. Pure logic with an injected DNR object; `send.ts` wires it. **Not `tabIds: [-1]`**: that matches only tabless requests, and the workspace is a tab (measured, Chrome 156). Only Cookie, Origin, Referer and Host; other forbidden headers keep the warning.
 - **utils/response.ts** — Body classification (json/html/xml/text/image/binary), decoding, hex dump, search, history summaries, fetch error explanations.
 - **utils/workspace.ts** — Open request tabs: add/close/move, unsaved-change detection, restore from storage.
 - **utils/sanitize.ts** / **utils/backup.ts** — Validate stored and imported data; backups only ever carry known keys.
@@ -37,6 +38,7 @@ Built with [WXT](https://wxt.dev/) — builds for Chrome (MV3) and Firefox (MV2)
 ## Key Implementation Details
 - The UI is a full browser tab, never a popup, so nothing is lost when focus leaves it. Every edit to an open request is saved as a draft and restored on reload; a page with an in-flight request asks before unloading.
 - Requests run in the app page with `fetch()`: host permission `<all_urls>` bypasses CORS; the browser's cookies are never attached (`credentials: 'omit'`).
+- Cookie, Origin, Referer and Host the user types are sent through the one-request rule above. The only permission it needs is `declarativeNetRequestWithHostAccess`, which adds no install-warning line (built manifest before and after: "Read and change all your data on all websites", via `chrome.management.getPermissionWarningsByManifest`); never plain `declarativeNetRequest`, `webRequest` or `debugger` (that one adds "Access the page debugger backend"). Both browsers' builds carry it (Firefox 113+ has the API); without it the app falls back to the warning. Its explanation is in the in-app note (`noteHeaderOverride`), `store/cws.json` (justification and description) and the privacy page; keep them in step. Chrome already delivers Origin from an extension page on its own; Cookie, Referer, Host and User-Agent are dropped by fetch (User-Agent is settable by the same rule, not offered yet).
 - Environment variables use `{{variable}}` mustache syntax, interpolated at send time
 - Auth support: Bearer Token, Basic Auth, API Key (header or query), OAuth 2.0 (client credentials; authorization code with PKCE is built but needs the `identity` permission, which the manifest does not request since 0.5.0 — the Auth tab says so and disables Get token)
 - Tests and chaining: per-request assertion rules and "set variable from response" rules (JSONPath/header/status/body → active environment); no scripts
@@ -93,6 +95,7 @@ pnpm exec tsc --noEmit   # CI runs this too
 ```
 - Vitest unit tests for every `utils/` module (Node environment, no DOM); `background.test.ts` uses `wxt/testing/fake-browser` for the message handlers
 - UI behaviour is verified by hand in Chrome for Testing; each PR description lists what was checked
+- `tests/e2e/header-override.e2e.mjs` (Chrome for Testing) and `tests/e2e/header-override.firefox.e2e.mjs` (headless Firefox over Marionette) drive the built extension against a local echo server and prove Cookie, Origin, Referer and Host arrive, the rule is scoped and short-lived, and none is left behind. Run them in any PR that touches `utils/header-override.ts`, `send.ts` or the manifest permissions; the header of each file says how
 
 ## Conventions
 - WXT framework, TypeScript; Preact for the app page (the options page stays vanilla)

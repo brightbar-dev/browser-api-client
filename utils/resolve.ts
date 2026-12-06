@@ -10,6 +10,7 @@ import type { EnvVariable } from './environment';
 import { interpolate, extractVariables } from './environment';
 import { parseQuery, serializeQuery, splitUrl, toRequestUrl, urlWithParams } from './url';
 import { t } from './i18n';
+import { isOverridableHeader } from './header-override';
 
 export const TEXT_CONTENT_TYPES = [
   'text/plain',
@@ -59,6 +60,8 @@ export interface ResolveResult {
   request: ResolvedRequest;
   /** Things the user should know before sending; the request is still sendable. */
   warnings: string[];
+  /** Plain information about how the request will go out (not a problem): which headers are set through the permission. */
+  notes: string[];
   /** `{{names}}` used by the request that no enabled variable defines. */
   unresolved: string[];
   /** Set when the request cannot be sent as is (for example an invalid URL). */
@@ -68,10 +71,17 @@ export interface ResolveResult {
 export interface ResolveOptions {
   /** Access token for OAuth 2.0 auth, fetched by the caller. */
   oauthToken?: { accessToken: string; tokenType?: string };
+  /**
+   * The caller can set Cookie, Origin, Referer and Host on this send (the `declarativeNetRequestWithHostAccess`
+   * permission and API are present). Those headers then get an explanatory note instead of the "will not be sent" warning.
+   */
+  canOverrideHeaders?: boolean;
 }
 
 export function resolveRequest(req: ApiRequest, variables: EnvVariable[], opts: ResolveOptions = {}): ResolveResult {
   const warnings: string[] = [];
+  const notes: string[] = [];
+  const overridden: string[] = [];
   const used = new Set<string>();
   const v = (text: string): string => {
     for (const name of extractVariables(text)) used.add(name);
@@ -108,10 +118,13 @@ export function resolveRequest(req: ApiRequest, variables: EnvVariable[], opts: 
     headers.push([name, v(h.value)]);
     if (!isValidHeaderName(name)) {
       error ??= t('resolveInvalidHeaderName', name);
+    } else if (opts.canOverrideHeaders && isOverridableHeader(name)) {
+      if (!overridden.some((n) => n.toLowerCase() === name.toLowerCase())) overridden.push(name);
     } else if (isForbiddenHeader(name)) {
       warnings.push(t('warnForbiddenHeader', name));
     }
   }
+  if (overridden.length) notes.push(t('noteHeaderOverride', overridden.join(', ')));
 
   const userSetAuthorization = findHeader(headers, 'authorization') !== undefined;
   let authorizationApplied = false;
@@ -216,7 +229,7 @@ export function resolveRequest(req: ApiRequest, variables: EnvVariable[], opts: 
   const defined = new Set(variables.filter(x => x.enabled && x.key).map(x => x.key));
   const unresolved = [...used].filter(name => !defined.has(name));
 
-  return { request: { method: req.method, url, headers, body }, warnings, unresolved, error };
+  return { request: { method: req.method, url, headers, body }, warnings, notes, unresolved, error };
 }
 
 /** The x-www-form-urlencoded encoding fetch() produces for these fields. */

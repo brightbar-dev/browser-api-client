@@ -104,6 +104,190 @@ describe('executeResolved — what fetch() is given', () => {
   });
 });
 
+describe('executeResolved — Cookie, Origin, Referer and Host go through a one-request rule', () => {
+  type Rule = import('../utils/header-override').SessionRule;
+  let rules: Map<number, Rule>;
+  let ruleLog: Array<{ addRules?: Rule[]; removeRuleIds?: number[] }>;
+
+  function installDnr(failAdd?: Error) {
+    rules = new Map();
+    ruleLog = [];
+    (fakeBrowser as unknown as { declarativeNetRequest: unknown }).declarativeNetRequest = {
+      updateSessionRules: async (o: { addRules?: Rule[]; removeRuleIds?: number[] }) => {
+        ruleLog.push(o);
+        if (o.addRules && failAdd) throw failAdd;
+        for (const id of o.removeRuleIds ?? []) rules.delete(id);
+        for (const r of o.addRules ?? []) rules.set(r.id, r);
+      },
+      getSessionRules: async () => [...rules.values()],
+    };
+    (fakeBrowser.tabs as unknown as { getCurrent: unknown }).getCurrent = async () => ({ id: 77 });
+  }
+  afterEach(() => {
+    delete (fakeBrowser as unknown as { declarativeNetRequest?: unknown }).declarativeNetRequest;
+    delete (fakeBrowser.tabs as unknown as { getCurrent?: unknown }).getCurrent;
+  });
+
+  const withSpecial = () =>
+    resolved({
+      method: 'POST',
+      url: 'https://api.example.com/items?a=1',
+      headers: [['Accept', 'application/json'], ['Cookie', 'sid=abc'], ['Origin', 'https://app.example.com'], ['Referer', 'https://app.example.com/x'], ['Host', 'api.internal'], ['Content-Length', '9']],
+      body: { kind: 'text', text: 'hi' },
+    });
+
+  it('holds exactly one rule while fetch is in flight, then none', async () => {
+    installDnr();
+    let during: Rule[] = [];
+    mockFetch(async () => {
+      during = [...rules.values()];
+      return new Response('ok');
+    });
+    await executeResolved(withSpecial(), opts());
+
+    expect(during).toHaveLength(1);
+    expect(during[0]!.action.requestHeaders).toEqual([
+      { header: 'Cookie', operation: 'set', value: 'sid=abc' },
+      { header: 'Origin', operation: 'set', value: 'https://app.example.com' },
+      { header: 'Referer', operation: 'set', value: 'https://app.example.com/x' },
+      { header: 'Host', operation: 'set', value: 'api.internal' },
+    ]);
+    expect(during[0]!.condition).toMatchObject({
+      urlFilter: '|https://api.example.com/items?a=1|', requestMethods: ['post'], resourceTypes: ['xmlhttprequest'], tabIds: [77],
+    });
+    expect(rules.size).toBe(0);
+    // fetch() itself is only handed what it can carry.
+    expect(lastInit().headers).toEqual([['Accept', 'application/json'], ['Content-Length', '9']]);
+  });
+
+  it('hands fetch the URL without its fragment when a rule is in play, so the rule matches', async () => {
+    installDnr();
+    let during: Rule[] = [];
+    mockFetch(async () => {
+      during = [...rules.values()];
+      return new Response('ok');
+    });
+    await executeResolved({ ...withSpecial(), url: 'https://api.example.com/items?a=1#section' }, opts());
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('https://api.example.com/items?a=1');
+    expect(during[0]!.condition.urlFilter).toBe('|https://api.example.com/items?a=1|');
+  });
+
+  it('leaves the URL alone when no header needs a rule', async () => {
+    installDnr();
+    mockFetch(async () => new Response('ok'));
+    await executeResolved(resolved({ url: 'https://api.example.com/items#section' }), opts());
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('https://api.example.com/items#section');
+  });
+
+  it('removes the rule when the request fails', async () => {
+    installDnr();
+    mockFetch(async () => {
+      expect(rules.size).toBe(1);
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(executeResolved(withSpecial(), opts())).rejects.toThrow('Failed to fetch');
+    expect(rules.size).toBe(0);
+  });
+
+  it('removes the rule when the request is cancelled', async () => {
+    installDnr();
+    const controller = new AbortController();
+    mockFetch((_url, init) => new Promise((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      expect(rules.size).toBe(1);
+      queueMicrotask(() => controller.abort());
+    }));
+    await expect(executeResolved(withSpecial(), { ...opts(), signal: controller.signal })).rejects.toThrow('aborted');
+    expect(rules.size).toBe(0);
+  });
+
+  it('adds no rule for a request with only ordinary headers', async () => {
+    installDnr();
+    mockFetch(async () => new Response('ok'));
+    await executeResolved(resolved({ headers: [['Accept', '*/*']] }), opts());
+    expect(ruleLog).toEqual([]);
+  });
+
+  it('sends nothing, and says why, when the browser refuses the rule', async () => {
+    installDnr(new Error('invalid header value'));
+    mockFetch(async () => new Response('ok'));
+    const err = await executeResolved(withSpecial(), opts()).catch((e) => e);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const f = failureOf(err, false, 'https://api.example.com/items');
+    expect(f.title).toBe('A header could not be set');
+    expect(f.detail).toBe('The browser refused to set Cookie, Origin, Referer, Host on this request (invalid header value). Nothing was sent.');
+  });
+
+  it('without the permission (Firefox build, or declined) leaves the headers as they were and uses no rule', async () => {
+    mockFetch(async () => new Response('ok'));
+    await executeResolved(withSpecial(), opts());
+    expect(lastInit().headers).toEqual(withSpecial().headers);
+  });
+
+  it('a send made right after page load is not undone by the stale sweep', async () => {
+    installDnr();
+    const { buildOverrideRule } = await import('../utils/header-override');
+    rules.set(1, buildOverrideRule(1, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 77, initiatorHost: 'e' }));
+    const sweepRead = (fakeBrowser as any).declarativeNetRequest.getSessionRules;
+    let release!: () => void;
+    (fakeBrowser as any).declarativeNetRequest.getSessionRules = async () => {
+      const snapshot = await sweepRead();
+      await new Promise<void>((r) => (release = r));
+      return snapshot;
+    };
+    let during: number[] = [];
+    mockFetch(async () => {
+      during = [...rules.keys()];
+      return new Response('ok');
+    });
+    const { dropStaleHeaderRules } = await import('../entrypoints/app/send');
+    const sweep = dropStaleHeaderRules();
+    const sending = executeResolved(withSpecial(), opts());
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fetchMock).not.toHaveBeenCalled(); // the send waits for the sweep
+    release();
+    await Promise.all([sweep, sending]);
+    expect(during).toHaveLength(1);
+    expect(during).not.toContain(1);
+  });
+
+  it('dropStaleHeaderRules removes a rule a closed page left for this tab only', async () => {
+    installDnr();
+    const { buildOverrideRule } = await import('../utils/header-override');
+    rules.set(1, buildOverrideRule(1, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 77, initiatorHost: 'e' }));
+    rules.set(2, buildOverrideRule(2, { url: 'https://a.example/', method: 'GET' }, [{ header: 'Cookie', value: 'a' }], { tabId: 78, initiatorHost: 'e' }));
+    const { dropStaleHeaderRules } = await import('../entrypoints/app/send');
+    await dropStaleHeaderRules();
+    expect([...rules.keys()]).toEqual([2]);
+  });
+});
+
+describe('sendTab — header notes', () => {
+  it('shows the note, not the warning, when the permission is present', async () => {
+    (fakeBrowser as unknown as { declarativeNetRequest: unknown }).declarativeNetRequest = {
+      updateSessionRules: async () => undefined,
+      getSessionRules: async () => [],
+    };
+    vi.spyOn(fakeBrowser.runtime, 'sendMessage').mockResolvedValue(undefined as never);
+    mockFetch(async () => new Response('ok'));
+    const ws = newWorkspace();
+    const tab = newTab({ ...newRequest(), url: 'https://api.example.com/', headers: [{ key: 'Cookie', value: 'a=1', enabled: true }] });
+    ws.tabs = [tab];
+    ws.activeTabId = tab.id;
+    store.setState((s) => ({ ...s, workspace: ws, runs: {}, environments: [], activeEnvId: null, requestTimeout: 0, welcomed: false }));
+
+    await sendTab(tab.id);
+
+    const run = store.getState().runs[tab.id]!;
+    expect(run.error).toBeUndefined();
+    expect(run.state).toBe('done');
+    expect(run.warnings).toEqual([]);
+    expect(run.notes).toHaveLength(1);
+    expect(run.notes![0]).toContain('Sent as written: Cookie.');
+    delete (fakeBrowser as unknown as { declarativeNetRequest?: unknown }).declarativeNetRequest;
+  });
+});
+
 describe('executeResolved — reading the response', () => {
   it('returns status, headers, decoded JSON text and sizes', async () => {
     mockFetch(async () => new Response('{"name":"café"}', { status: 201, statusText: 'Created', headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Id': '7' } }));
