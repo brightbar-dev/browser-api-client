@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.7.0...browser-api-client-v0.7.1) (2026-12-06)
+
+
+### Performance
+
+* render large pretty JSON as virtual rows ([#52](https://github.com/brightbar-dev/browser-api-client/issues/52)) ([9b07370](https://github.com/brightbar-dev/browser-api-client/commit/9b073700c48cfa92bbedcf141fb752de66908a83))
+
 ## [0.7.0](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.6.1...browser-api-client-v0.7.0) (2026-10-07)
 
 
