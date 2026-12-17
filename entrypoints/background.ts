@@ -1,6 +1,6 @@
 import type { Browser } from 'wxt/browser';
 import { removeAllRules, type DnrApi } from '@/utils/header-override';
-import { fitHistory, HISTORY_BYTE_BUDGET, isQuotaError } from '@/utils/storage-budget';
+import { fitHistory, historyBudget, HISTORY_BYTE_BUDGET, isQuotaError, jsonBytes } from '@/utils/storage-budget';
 
 export default defineBackground(() => {
   // Session rules that set Cookie, Origin, Referer and Host last for one request (utils/header-override.ts).
@@ -56,17 +56,38 @@ export default defineBackground(() => {
   }
 
   /**
-   * Store history inside its byte budget (utils/storage-budget.ts). If the quota is still full
-   * because of what else is stored, try once more with half the budget, so a send never fails
-   * for want of room that history itself is holding.
+   * Store history inside its byte budget (utils/storage-budget.ts), shrunk when the rest of
+   * storage.local leaves less room. If the quota still refuses it, try once more with half that,
+   * so a send never fails for want of room that history itself is holding. Returns what was stored.
    */
-  async function writeHistory(entries: unknown[], maxHistory: number): Promise<void> {
+  async function writeHistory(entries: unknown[], maxHistory: number): Promise<unknown[]> {
+    const budget = historyBudget(await otherBytes());
+    let history = fitHistory(entries, maxHistory, budget);
     try {
-      await browser.storage.local.set({ history: fitHistory(entries, maxHistory) });
+      await browser.storage.local.set({ history });
     } catch (err) {
       if (!isQuotaError(err)) throw err;
-      await browser.storage.local.set({ history: fitHistory(entries, maxHistory, HISTORY_BYTE_BUDGET / 2) });
+      history = fitHistory(entries, maxHistory, budget / 2);
+      await browser.storage.local.set({ history });
     }
+    return history;
+  }
+
+  /** Bytes in storage.local other than history. */
+  async function otherBytes(): Promise<number> {
+    const local = browser.storage.local as typeof browser.storage.local & {
+      getBytesInUse?: (keys: string | string[] | null) => Promise<number>;
+    };
+    if (typeof local.getBytesInUse === 'function') {
+      try {
+        const [all, history] = await Promise.all([local.getBytesInUse(null), local.getBytesInUse('history')]);
+        return Math.max(0, all - history);
+      } catch {
+        // Not implemented here (older Firefox): measure the JSON instead.
+      }
+    }
+    const { history: _history, ...rest } = await browser.storage.local.get(null);
+    return jsonBytes(rest);
   }
 
   browser.runtime.onMessage.addListener(async (msg) => {
@@ -88,8 +109,9 @@ export default defineBackground(() => {
       return serialized(async () => {
         const stored = await browser.storage.local.get(['history', 'maxHistory']);
         const history = Array.isArray(stored.history) ? stored.history : [];
-        await writeHistory([msg.entry, ...history], maxHistoryOf(stored.maxHistory));
-        return true;
+        const kept = await writeHistory([msg.entry, ...history], maxHistoryOf(stored.maxHistory));
+        // False tells the app this send is not in history (too large to keep, or no room), so it can say so.
+        return kept[0] === msg.entry;
       });
     }
 

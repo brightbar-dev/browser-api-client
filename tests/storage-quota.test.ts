@@ -62,6 +62,23 @@ describe('background history budget', () => {
     expect(history[0]!.id).toBe('h79');
   });
 
+  it('history gives way when other data is large: it keeps 1 MB of headroom free (review r1 P2)', async () => {
+    await fakeBrowser.storage.local.set({ collections: [{ id: 'c', blob: 'y'.repeat(7 * 1024 * 1024) }] });
+    await loadBackground();
+    for (let i = 0; i < 80; i++) await send({ action: 'addHistory', entry: big(i) });
+    const history = await storedHistory();
+    expect(jsonBytes(history)).toBeLessThanOrEqual(10 * 1024 * 1024 - 7 * 1024 * 1024 - 1024 * 1024);
+    expect(history[0]!.id).toBe('h79');
+  });
+
+  it('addHistory answers false when the send is too large to keep, so the app can say so (review r1 P2)', async () => {
+    await loadBackground();
+    expect(await send({ action: 'addHistory', entry: big(1) })).toBe(true);
+    const huge = { ...big(2), request: { url: 'https://example.test/', body: 'z'.repeat(600 * 1024) } };
+    expect(await send({ action: 'addHistory', entry: huge })).toBe(false);
+    expect((await storedHistory()).map((h) => h.id)).toEqual(['h1']);
+  });
+
   it('an update trims history stored by an older version that had no budget', async () => {
     const old = Array.from({ length: 150 }, (_, i) => big(149 - i)); // ~9.8 MB, as 0.8.0 could leave it
     await fakeBrowser.storage.local.set({ history: old, maxHistory: 1000 });
@@ -91,6 +108,36 @@ describe('workspace saves that fail are shown, not swallowed', () => {
     expect(store.getState().saveError).toBeNull();
     const { collections } = (await fakeBrowser.storage.local.get('collections')) as { collections: Array<{ id: string }> };
     expect(collections.map((c) => c.id)).toEqual(['c1']);
+  });
+
+  it('an unrelated successful save does not clear the banner while the refused key is unsaved (review r1 P1)', async () => {
+    const store = await import('../entrypoints/app/store');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(fakeBrowser.storage.local, 'set').mockRejectedValueOnce(new Error('QUOTA_BYTES quota exceeded'));
+    expect(await store.persist({ collections: [{ id: 'c1' }] })).toBe(false);
+    expect(store.getState().saveError).toEqual({ quota: true });
+
+    expect(await store.persist({ layout: { sidebarOpen: false } })).toBe(true);
+    expect(store.getState().saveError).toEqual({ quota: true }); // collections are still not saved
+
+    expect(await store.persist({ collections: [{ id: 'c1' }] })).toBe(true);
+    expect(store.getState().saveError).toBeNull();
+  });
+
+  it('a write that started before the refusal does not clear it, even for the same key', async () => {
+    const store = await import('../entrypoints/app/store');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let releaseFirst!: () => void;
+    const realSet = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local);
+    vi.spyOn(fakeBrowser.storage.local, 'set')
+      .mockImplementationOnce((items) => new Promise<void>((r) => { releaseFirst = () => void realSet(items).then(r); }))
+      .mockImplementationOnce(async () => { throw new Error('QUOTA_BYTES quota exceeded'); })
+      .mockImplementation(realSet);
+    const earlier = store.persist({ collections: [{ id: 'old' }] }); // starts first, finishes last
+    expect(await store.persist({ collections: [{ id: 'new' }] })).toBe(false);
+    releaseFirst();
+    expect(await earlier).toBe(true);
+    expect(store.getState().saveError).toEqual({ quota: true });
   });
 
   it('a non-quota failure is reported as such', async () => {

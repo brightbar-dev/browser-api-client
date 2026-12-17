@@ -3213,5 +3213,9 @@
         "content": "$1"
       }
     }
+  },
+  "historyNotKept": {
+    "message": "Sent. This request is too large to keep in History (over 512 KB with its body), or storage has no room for it.",
+    "description": "App page: toast after a send whose history entry could not be kept (over the per-entry limit, or storage full)"
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitHistory, formatMegabytes, HISTORY_BYTE_BUDGET, isQuotaError, jsonBytes, STORAGE_LOCAL_QUOTA } from '../utils/storage-budget';
+import { fitHistory, formatMegabytes, HISTORY_BYTE_BUDGET, HISTORY_ENTRY_LIMIT, historyBudget, isQuotaError, jsonBytes, STORAGE_HEADROOM, STORAGE_LOCAL_QUOTA } from '../utils/storage-budget';
 
 const entry = (i: number, bodyBytes: number) => ({ id: `h${i}`, timestamp: i, response: { body: 'x'.repeat(bodyBytes) } });
 
@@ -42,6 +42,16 @@ describe('fitHistory', () => {
     expect(fitHistory(all, 10, 1000).map((e) => e.id)).toEqual(['h1', 'h2']);
   });
 
+  it('an oversized entry in the middle is skipped alone: newer and older entries are kept (review r1 P1)', () => {
+    const all = [entry(0, 10), entry(1, HISTORY_ENTRY_LIMIT), ...Array.from({ length: 5 }, (_, i) => entry(i + 2, 10))];
+    expect(fitHistory(all, 100).map((e) => e.id)).toEqual(['h0', 'h2', 'h3', 'h4', 'h5', 'h6']);
+  });
+
+  it('an entry just under the budget cannot push everything else out: the per-entry limit applies', () => {
+    const all = [entry(0, 3.9 * 1024 * 1024), ...Array.from({ length: 5 }, (_, i) => entry(i + 1, 10))];
+    expect(fitHistory(all, 100).map((e) => e.id)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5']);
+  });
+
   it('leaves room for everything else: the budget is well under the quota', () => {
     expect(HISTORY_BYTE_BUDGET).toBeLessThanOrEqual(STORAGE_LOCAL_QUOTA / 2);
   });
@@ -62,5 +72,16 @@ describe('formatMegabytes', () => {
     expect(formatMegabytes(10 * 1024 * 1024)).toBe('10 MB');
     expect(formatMegabytes(4 * 1024 * 1024)).toBe('4.0 MB');
     expect(formatMegabytes(256 * 1024)).toBe('0.3 MB');
+  });
+});
+
+describe('historyBudget', () => {
+  it('is the full budget while other data is small', () => {
+    expect(historyBudget(100_000)).toBe(HISTORY_BYTE_BUDGET);
+  });
+  it('shrinks so other data keeps its headroom, and never goes negative', () => {
+    const other = 7 * 1024 * 1024;
+    expect(historyBudget(other)).toBe(STORAGE_LOCAL_QUOTA - other - STORAGE_HEADROOM);
+    expect(historyBudget(STORAGE_LOCAL_QUOTA)).toBe(0);
   });
 });

@@ -116,17 +116,38 @@ export function useApp<S>(selector: (s: AppState) => S): S {
 
 /**
  * Every storage.local write from the workspace goes through here, so a refused write is never
- * silent: it raises `saveError` (a banner in the app) until a later write succeeds.
+ * silent: it raises `saveError` (a banner in the app). The banner stays until every key that was
+ * refused has been written again by a LATER write; a success for some other key (a layout change,
+ * say) or a write that started before the refusal does not clear it.
  */
+let writeSeq = 0;
+const failedKeys = new Map<string, { seq: number; quota: boolean }>();
+
+function syncSaveError() {
+  const failures = [...failedKeys.values()];
+  const next = failures.length ? { quota: failures.some((f) => f.quota) } : null;
+  const cur = state.saveError;
+  if ((cur === null) !== (next === null) || (cur && next && cur.quota !== next.quota)) {
+    setState((s) => ({ ...s, saveError: next }));
+  }
+}
+
 export function persist(items: Record<string, unknown>): Promise<boolean> {
+  const seq = ++writeSeq;
   return browser.storage.local.set(items).then(
     () => {
-      if (state.saveError) setState((s) => ({ ...s, saveError: null }));
+      for (const key of Object.keys(items)) {
+        const failed = failedKeys.get(key);
+        if (failed && failed.seq < seq) failedKeys.delete(key);
+      }
+      syncSaveError();
       return true;
     },
     (err: unknown) => {
       console.warn('Could not save:', err);
-      setState((s) => ({ ...s, saveError: { quota: isQuotaError(err) } }));
+      const quota = isQuotaError(err);
+      for (const key of Object.keys(items)) failedKeys.set(key, { seq, quota });
+      syncSaveError();
       return false;
     },
   );
@@ -141,6 +162,7 @@ export async function persistAll(): Promise<boolean> {
     activeEnvId: s.activeEnvId,
     workspace: s.workspace,
     layout: s.layout,
+    ...(failedKeys.has('welcomed') ? { welcomed: s.welcomed } : {}),
   });
 }
 

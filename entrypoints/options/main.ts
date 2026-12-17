@@ -29,7 +29,7 @@ const storageUsage = document.getElementById('storage-usage')!;
 async function showStorageUsage() {
   const all = await browser.storage.local.get(null);
   const local = browser.storage.local as typeof browser.storage.local & { getBytesInUse?: (keys: null) => Promise<number> };
-  const used = typeof local.getBytesInUse === 'function' ? await local.getBytesInUse(null) : jsonBytes(all);
+  const used = typeof local.getBytesInUse === 'function' ? await local.getBytesInUse(null).catch(() => jsonBytes(all)) : jsonBytes(all);
   storageUsage.textContent = t(
     'optionsStorageUsage',
     formatMegabytes(used),
