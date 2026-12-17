@@ -2434,3 +2434,31 @@ kbd {
   align-self: center;
   margin-left: 2px;
 }
+
+/* ---------- Unsaved-change banner (store.ts saveError) ---------- */
+
+.bac-save-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: var(--fs-sm);
+}
+
+.bac-save-error p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.bac-save-error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.bac-app:has(> .bac-save-error) {
+  grid-template-rows: 44px auto minmax(0, 1fr);
+}

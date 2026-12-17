@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { BACKUP_KEYS, clampMaxHistory, clampRequestTimeout, createBackup, describeImport, mergeBackup, parseBackup, type BackupData } from '@/utils/backup';
 import { t, tParts } from '@/utils/i18n';
+import { formatMegabytes, HISTORY_BYTE_BUDGET, jsonBytes, STORAGE_LOCAL_QUOTA } from '@/utils/storage-budget';
 
 /**
  * Fill each [data-i18n] element from messages.json. The English in the HTML stays as the
@@ -22,6 +23,21 @@ const exportDataBtn = document.getElementById('export-data')!;
 const importDataBtn = document.getElementById('import-data')!;
 const importFileInput = document.getElementById('import-file') as HTMLInputElement;
 const dataStatus = document.getElementById('data-status')!;
+const storageUsage = document.getElementById('storage-usage')!;
+
+/** How much of storage.local is in use, and how much of that is history. */
+async function showStorageUsage() {
+  const all = await browser.storage.local.get(null);
+  const local = browser.storage.local as typeof browser.storage.local & { getBytesInUse?: (keys: null) => Promise<number> };
+  const used = typeof local.getBytesInUse === 'function' ? await local.getBytesInUse(null) : jsonBytes(all);
+  storageUsage.textContent = t(
+    'optionsStorageUsage',
+    formatMegabytes(used),
+    formatMegabytes(STORAGE_LOCAL_QUOTA),
+    formatMegabytes(jsonBytes(all.history ?? [])),
+    formatMegabytes(HISTORY_BYTE_BUDGET),
+  );
+}
 
 function applyTheme(theme: string) {
   const dark = theme === 'dark' || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -40,6 +56,7 @@ async function init() {
   themeSelect.value = typeof settings.theme === 'string' ? settings.theme : 'auto';
   maxHistoryInput.value = String(clampMaxHistory(settings.maxHistory ?? 100));
   applyTheme(themeSelect.value);
+  void showStorageUsage();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(themeSelect.value));
 }
 
@@ -55,6 +72,7 @@ maxHistoryInput.addEventListener('change', async () => {
   const update: Record<string, unknown> = { maxHistory };
   if (Array.isArray(history) && history.length > maxHistory) update.history = history.slice(0, maxHistory);
   await browser.storage.local.set(update);
+  void showStorageUsage();
 });
 
 timeoutInput.addEventListener('change', () => {
@@ -67,6 +85,7 @@ clearHistoryBtn.addEventListener('click', async () => {
   if (confirm(t('historyClearConfirm'))) {
     await browser.runtime.sendMessage({ action: 'clearHistory' });
     showStatus(t('optionsHistoryCleared'));
+    void showStorageUsage();
   }
 });
 
@@ -95,7 +114,14 @@ importFileInput.addEventListener('change', async () => {
     return;
   }
   const current = (await browser.storage.local.get([...BACKUP_KEYS])) as BackupData;
-  await browser.storage.local.set(mergeBackup(current, parsed.data) as Record<string, unknown>);
+  try {
+    await browser.storage.local.set(mergeBackup(current, parsed.data) as Record<string, unknown>);
+  } catch (err) {
+    showStatus(t('optionsImportFailed', err instanceof Error ? err.message : String(err)), true);
+    return;
+  } finally {
+    void showStorageUsage();
+  }
   if (parsed.data.theme) {
     themeSelect.value = parsed.data.theme;
     applyTheme(parsed.data.theme);

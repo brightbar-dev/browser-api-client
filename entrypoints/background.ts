@@ -1,5 +1,6 @@
 import type { Browser } from 'wxt/browser';
 import { removeAllRules, type DnrApi } from '@/utils/header-override';
+import { fitHistory, HISTORY_BYTE_BUDGET, isQuotaError } from '@/utils/storage-budget';
 
 export default defineBackground(() => {
   // Session rules that set Cookie, Origin, Referer and Host last for one request (utils/header-override.ts).
@@ -11,6 +12,20 @@ export default defineBackground(() => {
   };
   browser.runtime.onStartup.addListener(clearHeaderRules);
   browser.runtime.onInstalled.addListener(clearHeaderRules);
+
+  // History older than 0.8.1 had no byte budget and could hold the whole 10 MB quota, after which no
+  // collection or environment could be saved. Bring it inside the budget on update and at each start.
+  const trimStoredHistory = () =>
+    serialized(async () => {
+      const stored = await browser.storage.local.get(['history', 'maxHistory']);
+      if (!Array.isArray(stored.history) || stored.history.length === 0) return;
+      const fitted = fitHistory(stored.history, maxHistoryOf(stored.maxHistory));
+      if (fitted.length !== stored.history.length) await writeHistory(fitted, fitted.length);
+    }).catch((err) => console.warn('Could not trim history:', err));
+  browser.runtime.onStartup.addListener(trimStoredHistory);
+  browser.runtime.onInstalled.addListener((details) => {
+    if (details.reason === 'update') void trimStoredHistory();
+  });
 
   // Set defaults on install
   browser.runtime.onInstalled.addListener(async (details) => {
@@ -40,6 +55,20 @@ export default defineBackground(() => {
     return next;
   }
 
+  /**
+   * Store history inside its byte budget (utils/storage-budget.ts). If the quota is still full
+   * because of what else is stored, try once more with half the budget, so a send never fails
+   * for want of room that history itself is holding.
+   */
+  async function writeHistory(entries: unknown[], maxHistory: number): Promise<void> {
+    try {
+      await browser.storage.local.set({ history: fitHistory(entries, maxHistory) });
+    } catch (err) {
+      if (!isQuotaError(err)) throw err;
+      await browser.storage.local.set({ history: fitHistory(entries, maxHistory, HISTORY_BYTE_BUDGET / 2) });
+    }
+  }
+
   browser.runtime.onMessage.addListener(async (msg) => {
     if (msg.action === 'getSettings') {
       const settings = await browser.storage.local.get(['theme', 'maxHistory']);
@@ -59,10 +88,7 @@ export default defineBackground(() => {
       return serialized(async () => {
         const stored = await browser.storage.local.get(['history', 'maxHistory']);
         const history = Array.isArray(stored.history) ? stored.history : [];
-        const maxHistory = typeof stored.maxHistory === 'number' ? stored.maxHistory : 100;
-        history.unshift(msg.entry);
-        if (history.length > maxHistory) history.length = maxHistory;
-        await browser.storage.local.set({ history });
+        await writeHistory([msg.entry, ...history], maxHistoryOf(stored.maxHistory));
         return true;
       });
     }
@@ -73,6 +99,16 @@ export default defineBackground(() => {
         const stored = await browser.storage.local.get('history');
         const history = Array.isArray(stored.history) ? stored.history : [];
         await browser.storage.local.set({ history: history.filter((h: { id: string }) => !ids.has(h.id)) });
+        return true;
+      });
+    }
+
+    if (msg.action === 'makeRoom') {
+      // The app's "Make room and save": keep only the newest history, within a quarter of the budget.
+      return serialized(async () => {
+        const { history } = await browser.storage.local.get('history');
+        const kept = Array.isArray(history) ? fitHistory(history, history.length, HISTORY_BYTE_BUDGET / 4) : [];
+        await browser.storage.local.set({ history: kept });
         return true;
       });
     }
@@ -131,4 +167,8 @@ async function openApp(fromTab?: Browser.tabs.Tab) {
     windowId: fromTab?.windowId,
     index: fromTab && fromTab.index >= 0 ? fromTab.index + 1 : undefined,
   });
+}
+
+function maxHistoryOf(value: unknown): number {
+  return typeof value === 'number' && value > 0 ? value : 100;
 }

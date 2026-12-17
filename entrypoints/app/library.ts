@@ -3,7 +3,6 @@
  * (debounced for per-keystroke edits such as variable values).
  */
 
-import { browser } from 'wxt/browser';
 import type { ApiRequest } from '@/utils/request';
 import { generateId } from '@/utils/request';
 import type { Collection } from '@/utils/collections';
@@ -11,7 +10,7 @@ import * as col from '@/utils/collections';
 import type { Environment } from '@/utils/environment';
 import { duplicateEnvironment, newEnvironment } from '@/utils/environment';
 import { markTabSaved, updateTabRequest } from '@/utils/workspace';
-import { findTab, getState, openDialog, openRequest, setActiveEnv, setState, showToast, updateWorkspace } from './store';
+import { findTab, getState, openDialog, openRequest, persist, setActiveEnv, setState, showToast, updateWorkspace } from './store';
 import { t } from '@/utils/i18n';
 
 let collectionsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -20,7 +19,7 @@ let environmentsTimer: ReturnType<typeof setTimeout> | undefined;
 export function commitCollections(collections: Collection[], debounce = false): void {
   setState((s) => ({ ...s, collections }));
   clearTimeout(collectionsTimer);
-  const write = () => void browser.storage.local.set({ collections: getState().collections });
+  const write = () => void persist({ collections: getState().collections });
   if (debounce) collectionsTimer = setTimeout(write, 300);
   else write();
 }
@@ -28,7 +27,7 @@ export function commitCollections(collections: Collection[], debounce = false): 
 export function commitEnvironments(environments: Environment[], debounce = false): void {
   setState((s) => ({ ...s, environments }));
   clearTimeout(environmentsTimer);
-  const write = () => void browser.storage.local.set({ environments: getState().environments });
+  const write = () => void persist({ environments: getState().environments });
   if (debounce) environmentsTimer = setTimeout(write, 300);
   else write();
 }

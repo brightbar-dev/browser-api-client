@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { browser } from 'wxt/browser';
-import { getState, newTab, openDialog, setActiveEnv, setLayout, useApp } from '../store';
+import { getState, newTab, openDialog, persistAll, setActiveEnv, setLayout, showToast, useApp } from '../store';
 import { requestClose } from './TabStrip';
 import { createEnvironment, requestSave } from '../library';
 import { Dialogs, Toast } from './Dialogs';
@@ -163,6 +163,39 @@ function Header() {
   );
 }
 
+/**
+ * Shown while something the user sees is not saved (store.ts `saveError`). With a full store it offers
+ * to make room: older history goes (the background keeps the newest within a small budget), then
+ * everything on screen is written again.
+ */
+function SaveErrorBanner() {
+  const saveError = useApp((s) => s.saveError);
+  if (!saveError) return null;
+  const retry = async (makeRoom: boolean) => {
+    if (makeRoom) await browser.runtime.sendMessage({ action: 'makeRoom' }).catch(() => undefined);
+    showToast((await persistAll()) ? t('saveRecovered') : t('saveStillFailing'));
+  };
+  return (
+    <div class="bac-save-error" role="alert">
+      <p>{saveError.quota ? t('saveFailedQuota') : t('saveFailedOther')}</p>
+      <div class="bac-save-error-actions">
+        {saveError.quota ? (
+          <button type="button" class="bac-btn" onClick={() => void retry(true)}>
+            {t('saveMakeRoom')}
+          </button>
+        ) : (
+          <button type="button" class="bac-btn" onClick={() => void retry(false)}>
+            {t('saveRetry')}
+          </button>
+        )}
+        <button type="button" class="bac-btn bac-btn-ghost" onClick={() => browser.runtime.openOptionsPage()}>
+          {t('saveOpenSettings')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Workbench() {
   const tabId = useApp((s) => s.workspace.activeTabId);
   const fraction = useApp((s) => s.layout.requestFraction);
@@ -204,6 +237,7 @@ export function App() {
   return (
     <div class="bac-app">
       <Header />
+      <SaveErrorBanner />
       <div class="bac-main" style={{ gridTemplateColumns: sidebarOpen ? `${sidebarWidth}px minmax(0, 1fr)` : 'minmax(0, 1fr)' }}>
         {sidebarOpen && <Sidebar />}
         <main class="bac-work">

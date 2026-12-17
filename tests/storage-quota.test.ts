@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { HISTORY_BYTE_BUDGET, jsonBytes } from '../utils/storage-budget';
+
+// The background keeps history inside its byte budget, and the workspace never lets a refused save pass silently.
+
+vi.mock('@/utils/idb', () => ({ idbGet: vi.fn(async () => undefined), idbPut: vi.fn(async () => undefined), idbDelete: vi.fn(async () => undefined) }));
+vi.mock('../entrypoints/app/network', () => ({ startNetworkObserver: vi.fn(async () => false) }));
+
+const big = (i: number) => ({ id: `h${i}`, timestamp: i, request: { url: `https://example.test/${i}` }, response: { status: 200, body: 'x'.repeat(64 * 1024) } });
+
+async function storedHistory(): Promise<Array<{ id: string }>> {
+  return ((await fakeBrowser.storage.local.get('history')) as { history?: Array<{ id: string }> }).history ?? [];
+}
+
+beforeEach(() => {
+  fakeBrowser.reset();
+  vi.resetModules();
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('background history budget', () => {
+  async function loadBackground() {
+    const background = await import('../entrypoints/background');
+    background.default.main();
+  }
+  async function send(message: unknown) {
+    const [result] = await fakeBrowser.runtime.onMessage.trigger(message, {} as never, () => {});
+    return result;
+  }
+
+  it('300 sends with 64 KB bodies stay inside the history budget (before 0.8.1 they filled the 10 MB quota)', async () => {
+    await loadBackground();
+    await fakeBrowser.storage.local.set({ maxHistory: 1000 });
+    for (let i = 0; i < 300; i++) await send({ action: 'addHistory', entry: big(i) });
+    const history = await storedHistory();
+    expect(jsonBytes(history)).toBeLessThanOrEqual(HISTORY_BYTE_BUDGET);
+    expect(history[0]!.id).toBe('h299'); // newest first
+    expect(history.length).toBeGreaterThan(50);
+  });
+
+  it('a quota refusal retries with half the budget, so the send is still recorded', async () => {
+    await loadBackground();
+    for (let i = 0; i < 80; i++) await send({ action: 'addHistory', entry: big(i) });
+    const realSet = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local);
+    const set = vi.spyOn(fakeBrowser.storage.local, 'set').mockImplementationOnce(async () => {
+      throw new Error('Resource::kQuotaBytes quota exceeded');
+    }).mockImplementation(realSet);
+    await send({ action: 'addHistory', entry: big(999) });
+    expect(set).toHaveBeenCalledTimes(2);
+    const history = await storedHistory();
+    expect(history[0]!.id).toBe('h999');
+    expect(jsonBytes(history)).toBeLessThanOrEqual(HISTORY_BYTE_BUDGET / 2);
+  });
+
+  it('makeRoom keeps only the newest history, within a quarter of the budget', async () => {
+    await loadBackground();
+    for (let i = 0; i < 80; i++) await send({ action: 'addHistory', entry: big(i) });
+    await send({ action: 'makeRoom' });
+    const history = await storedHistory();
+    expect(jsonBytes(history)).toBeLessThanOrEqual(HISTORY_BYTE_BUDGET / 4);
+    expect(history[0]!.id).toBe('h79');
+  });
+
+  it('an update trims history stored by an older version that had no budget', async () => {
+    const old = Array.from({ length: 150 }, (_, i) => big(149 - i)); // ~9.8 MB, as 0.8.0 could leave it
+    await fakeBrowser.storage.local.set({ history: old, maxHistory: 1000 });
+    await loadBackground();
+    await fakeBrowser.runtime.onInstalled.trigger({ reason: 'update', previousVersion: '0.8.0' } as never);
+    await new Promise((r) => setTimeout(r, 0));
+    const history = await storedHistory();
+    expect(jsonBytes(history)).toBeLessThanOrEqual(HISTORY_BYTE_BUDGET);
+    expect(history[0]!.id).toBe('h149');
+  });
+});
+
+describe('workspace saves that fail are shown, not swallowed', () => {
+  it('a refused collection save raises saveError; the next successful save clears it', async () => {
+    const store = await import('../entrypoints/app/store');
+    const lib = await import('../entrypoints/app/library');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const realSet = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local);
+    vi.spyOn(fakeBrowser.storage.local, 'set').mockImplementationOnce(async () => {
+      throw new Error('Resource::kQuotaBytes quota exceeded');
+    }).mockImplementation(realSet);
+
+    lib.commitCollections([{ id: 'c1', name: 'Mine', requests: [], folders: [] } as never]);
+    await vi.waitFor(() => expect(store.getState().saveError).toEqual({ quota: true }));
+
+    expect(await store.persistAll()).toBe(true);
+    expect(store.getState().saveError).toBeNull();
+    const { collections } = (await fakeBrowser.storage.local.get('collections')) as { collections: Array<{ id: string }> };
+    expect(collections.map((c) => c.id)).toEqual(['c1']);
+  });
+
+  it('a non-quota failure is reported as such', async () => {
+    const store = await import('../entrypoints/app/store');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(fakeBrowser.storage.local, 'set').mockRejectedValueOnce(new Error('IO error'));
+    expect(await store.persist({ layout: {} })).toBe(false);
+    expect(store.getState().saveError).toEqual({ quota: false });
+  });
+});
