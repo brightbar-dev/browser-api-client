@@ -18,6 +18,7 @@ import { idbDelete, idbGet } from '@/utils/idb';
 import { DEFAULT_LAYOUT, type Layout, type ResponseData, type TabRun, type WsSession } from './types';
 import { startNetworkObserver } from './network';
 import { t } from '@/utils/i18n';
+import { isQuotaError } from '@/utils/storage-budget';
 
 export type DialogState =
   | null
@@ -48,6 +49,11 @@ export interface AppState {
   /** False only on a first run, until the first send. */
   welcomed: boolean;
   layout: Layout;
+  /**
+   * Set when a write to storage.local failed: what the user sees on screen is then NOT saved.
+   * `quota` is true when the store is full. Cleared by the next write that succeeds.
+   */
+  saveError: { quota: boolean } | null;
 }
 
 let state: AppState = {
@@ -67,6 +73,7 @@ let state: AppState = {
   requestTimeout: 0,
   welcomed: true,
   layout: DEFAULT_LAYOUT,
+  saveError: null,
 };
 
 const listeners = new Set<() => void>();
@@ -107,13 +114,65 @@ export function useApp<S>(selector: (s: AppState) => S): S {
 
 // --- persistence ---
 
+/**
+ * Every storage.local write from the workspace goes through here, so a refused write is never
+ * silent: it raises `saveError` (a banner in the app). The banner stays until every key that was
+ * refused has been written again by a LATER write; a success for some other key (a layout change,
+ * say) or a write that started before the refusal does not clear it.
+ */
+let writeSeq = 0;
+const failedKeys = new Map<string, { seq: number; quota: boolean }>();
+
+function syncSaveError() {
+  const failures = [...failedKeys.values()];
+  const next = failures.length ? { quota: failures.some((f) => f.quota) } : null;
+  const cur = state.saveError;
+  if ((cur === null) !== (next === null) || (cur && next && cur.quota !== next.quota)) {
+    setState((s) => ({ ...s, saveError: next }));
+  }
+}
+
+export function persist(items: Record<string, unknown>): Promise<boolean> {
+  const seq = ++writeSeq;
+  return browser.storage.local.set(items).then(
+    () => {
+      for (const key of Object.keys(items)) {
+        const failed = failedKeys.get(key);
+        if (failed && failed.seq < seq) failedKeys.delete(key);
+      }
+      syncSaveError();
+      return true;
+    },
+    (err: unknown) => {
+      console.warn('Could not save:', err);
+      const quota = isQuotaError(err);
+      for (const key of Object.keys(items)) failedKeys.set(key, { seq, quota });
+      syncSaveError();
+      return false;
+    },
+  );
+}
+
+/** Write everything the user can see again, e.g. after making room. True when all of it saved. */
+export async function persistAll(): Promise<boolean> {
+  const s = state;
+  return persist({
+    collections: s.collections,
+    environments: s.environments,
+    activeEnvId: s.activeEnvId,
+    workspace: s.workspace,
+    layout: s.layout,
+    ...(failedKeys.has('welcomed') ? { welcomed: s.welcomed } : {}),
+  });
+}
+
 let workspaceTimer: ReturnType<typeof setTimeout> | undefined;
 let layoutTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function flushWorkspace(): void {
   clearTimeout(workspaceTimer);
   workspaceTimer = undefined;
-  if (state.ready) void browser.storage.local.set({ workspace: state.workspace });
+  if (state.ready) void persist({ workspace: state.workspace });
 }
 
 function persistWorkspaceSoon() {
@@ -123,7 +182,7 @@ function persistWorkspaceSoon() {
 
 function persistLayoutSoon() {
   clearTimeout(layoutTimer);
-  layoutTimer = setTimeout(() => void browser.storage.local.set({ layout: state.layout }), 300);
+  layoutTimer = setTimeout(() => void persist({ layout: state.layout }), 300);
 }
 
 function sanitizeLayout(raw: unknown): Layout {
@@ -292,7 +351,7 @@ export function setLayout(partial: Partial<Layout>): void {
 
 export function setActiveEnv(envId: string | null): void {
   setState((s) => ({ ...s, activeEnvId: envId }));
-  void browser.storage.local.set({ activeEnvId: envId });
+  void persist({ activeEnvId: envId });
 }
 
 export function activeVariables(s: AppState = state): EnvVariable[] {
@@ -328,5 +387,5 @@ export function showToast(message: string): void {
 export function markWelcomed(): void {
   if (state.welcomed) return;
   setState((s) => ({ ...s, welcomed: true }));
-  void browser.storage.local.set({ welcomed: true });
+  void persist({ welcomed: true });
 }

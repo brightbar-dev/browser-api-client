@@ -16,6 +16,7 @@ Built with [WXT](https://wxt.dev/) — builds for Chrome (MV3) and Firefox (MV2)
 - **utils/response.ts** — Body classification (json/html/xml/text/image/binary), decoding, hex dump, search, history summaries, fetch error explanations.
 - **utils/workspace.ts** — Open request tabs: add/close/move, unsaved-change detection, restore from storage.
 - **utils/sanitize.ts** / **utils/backup.ts** — Validate stored and imported data; backups only ever carry known keys.
+- **utils/storage-budget.ts** — storage.local quota constants, `fitHistory` (entry limit + byte budget), `jsonBytes`, `isQuotaError`; used by the background, backup import and the Settings storage meter.
 - **utils/idb.ts** — IndexedDB for file bodies and each tab's last response (bytes that don't belong in `storage.local`).
 - **utils/environment.ts** — Environment variable interpolation (`{{var}}` names may use letters, digits, `_ . -`), segmentation for highlighting, duplicate/rename, secret flag.
 - **utils/codegen.ts** — Code snippets from a resolved request: cURL, JavaScript fetch, Node axios, Python requests, Go net/http, PHP cURL, C# HttpClient, HTTPie; every string literal escaped for its language.
@@ -48,7 +49,8 @@ Built with [WXT](https://wxt.dev/) — builds for Chrome (MV3) and Firefox (MV2)
 - First run opens a sample request to httpbin.org and a welcome panel; nothing is sent until the user clicks Send (`welcomed` in storage)
 - "Send this site's cookies" is a per-request toggle (`credentials: 'include'`), off by default; no `cookies` permission
 - Files chosen for multipart/binary bodies are stored in IndexedDB so drafts with files survive a reload
-- History is written by the background (serialized) up to the user's max-entries setting; response bodies over 64 KB are cut in history
+- History is written by the background (serialized) up to the user's max-entries setting AND a byte budget (`utils/storage-budget.ts`: 4 MB of storage.local's 10 MB quota, shrunk so everything else keeps 1 MB of headroom; oldest entries go first; an entry over 512 KB is skipped wherever it is and `addHistory` returns false so the app toasts; trimmed on update and at start; a quota refusal retries at half the budget); response bodies over 64 KB are cut in history. Before 0.8.1 history alone could fill the quota (159 entries of 64 KB, measured) and every later collection save was refused silently — `tests/e2e/storage-budget.e2e.mjs` proves it cannot happen now
+- Every storage.local write from the app goes through `persist()` in `store.ts`: a refused write sets `saveError`, shown as a banner (`role=alert`) with "Remove older history and save" (background `makeRoom`, then `persistAll()`) or "Try saving again"; the banner clears only when every refused key is written again by a later write (`failedKeys` + a write sequence), never by an unrelated success. Never write storage.local from the app with a bare `void browser.storage.local.set`
 - Import: Postman v2.1 collections and environments, cURL (dialog or paste into the URL bar), OpenAPI 3 / Swagger 2 JSON, HAR. Export: collections to Postman v2.1, environments to Postman, code snippets in 8 languages, native backup from Settings
 - Save with Cmd/Ctrl+S: in place for a request opened from a collection, otherwise a dialog asks where
 - No account, no pairing, no cloud — ever. Everything stays in the browser.

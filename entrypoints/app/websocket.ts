@@ -247,5 +247,10 @@ function recordHistory(tabId: string, l: Live): void {
     contentType: '',
   };
   const entryOut = { id: generateId(), request: { ...request, ws: wsConfig(request) }, response, timestamp: s.startedAt };
-  browser.runtime.sendMessage({ action: 'addHistory', entry: entryOut }).catch((e) => console.warn('Could not save history:', e));
+  browser.runtime
+    .sendMessage({ action: 'addHistory', entry: entryOut })
+    .then((kept) => {
+      if (kept === false) showToast(t('historyNotKept'));
+    })
+    .catch((e) => console.warn('Could not save history:', e));
 }

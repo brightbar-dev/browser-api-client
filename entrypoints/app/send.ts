@@ -18,7 +18,7 @@ import type { ExtractionResult, ResponseSnapshot } from '@/utils/assertions';
 import { createSseParser, isEventStream, type SseEvent } from '@/utils/sse';
 import { idbGet, idbPut } from '@/utils/idb';
 import { HeaderOverrideError, removeStaleRules, requestHref, splitOverrides, withHeaderOverrides, type DnrApi, type RuleScope } from '@/utils/header-override';
-import { activeVariables, findTab, getState, markWelcomed, setRun, updateRequest } from './store';
+import { activeVariables, findTab, getState, markWelcomed, setRun, showToast, updateRequest } from './store';
 import { closeReviewNudgeWindow, recordRequestAnswered } from '@/utils/review-nudge';
 import { beginTrace, endTrace } from './network';
 import { updateEnvironment } from './library';
@@ -374,7 +374,12 @@ export async function sendTab(tabId: string): Promise<void> {
 
 function recordHistory(request: ApiRequest, response: ApiResponse, timestamp: number) {
   const entry = { id: generateId(), request: JSON.parse(JSON.stringify(request)), response, timestamp };
-  browser.runtime.sendMessage({ action: 'addHistory', entry }).catch((e) => console.warn('Could not save history:', e));
+  browser.runtime
+    .sendMessage({ action: 'addHistory', entry })
+    .then((kept) => {
+      if (kept === false) showToast(t('historyNotKept'));
+    })
+    .catch((e) => console.warn('Could not save history:', e));
 }
 
 export { failureOf };

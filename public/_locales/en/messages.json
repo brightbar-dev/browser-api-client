@@ -3158,5 +3158,64 @@
   "wsHistoryFailed": {
     "message": "Could not connect",
     "description": "History: status text of a WebSocket session that never connected"
+  },
+  "saveFailedQuota": {
+    "message": "Your last change is not saved: the browser's storage for this extension is full. Make room by removing older history, or export a backup from Settings.",
+    "description": "App page: banner under the header when a save was refused because extension storage is full"
+  },
+  "saveFailedOther": {
+    "message": "Your last change is not saved: the browser refused to store it.",
+    "description": "App page: banner under the header when a save was refused for another reason"
+  },
+  "saveMakeRoom": {
+    "message": "Remove older history and save",
+    "description": "App page: save-failure banner button that removes older history and saves again"
+  },
+  "saveRetry": {
+    "message": "Try saving again",
+    "description": "App page: save-failure banner button that writes everything again"
+  },
+  "saveOpenSettings": {
+    "message": "Settings and backup",
+    "description": "App page: save-failure banner button that opens Settings (backup export)"
+  },
+  "saveRecovered": {
+    "message": "Saved.",
+    "description": "App page: toast after the save-failure banner's retry succeeded"
+  },
+  "saveStillFailing": {
+    "message": "Still not saved. Export a backup from Settings before closing this tab.",
+    "description": "App page: toast when the retry from the save-failure banner failed again"
+  },
+  "optionsStorageUsage": {
+    "message": "Using $USED$ of $QUOTA$ (history: $HISTORY$). History never takes more than $BUDGET$; its oldest entries make way for new ones.",
+    "description": "Settings, History section: storage meter. $1 used, $2 quota, $3 history's share, $4 history's budget (each like \"2.4 MB\")",
+    "placeholders": {
+      "used": {
+        "content": "$1"
+      },
+      "quota": {
+        "content": "$2"
+      },
+      "history": {
+        "content": "$3"
+      },
+      "budget": {
+        "content": "$4"
+      }
+    }
+  },
+  "optionsImportFailed": {
+    "message": "The backup was not imported: $ERROR$",
+    "description": "Settings, Backup section: status when importing a backup could not be stored; $1 is the browser's error",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "historyNotKept": {
+    "message": "Sent. This request is too large to keep in History (over 512 KB with its body), or storage has no room for it.",
+    "description": "App page: toast after a send whose history entry could not be kept (over the per-entry limit, or storage full)"
   }
 }

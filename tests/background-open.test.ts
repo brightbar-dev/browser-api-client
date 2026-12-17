@@ -122,7 +122,11 @@ describe('install and history storage', () => {
 
   it('a history write that follows a failed one still runs', async () => {
     await loadBackground();
-    const set = vi.spyOn(fakeBrowser.storage.local, 'set').mockRejectedValueOnce(new Error('QUOTA_BYTES quota exceeded'));
+    // Refused twice: the first write and the half-budget retry (utils/storage-budget.ts).
+    const set = vi
+      .spyOn(fakeBrowser.storage.local, 'set')
+      .mockRejectedValueOnce(new Error('QUOTA_BYTES quota exceeded'))
+      .mockRejectedValueOnce(new Error('QUOTA_BYTES quota exceeded'));
 
     await expect(send({ action: 'addHistory', entry: { id: 'big' } })).rejects.toThrow(/quota/);
     set.mockRestore();

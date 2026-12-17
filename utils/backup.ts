@@ -6,6 +6,7 @@
 import type { Environment } from './environment';
 import type { Collection } from './collections';
 import type { HistoryEntry } from './history';
+import { fitHistory } from './storage-budget';
 import { sanitizeCollection, sanitizeEnvironment, sanitizeHistoryEntry, sanitizeList } from './sanitize';
 
 export const BACKUP_FORMAT = 'browser-api-client-backup';
@@ -147,9 +148,10 @@ export function mergeBackup(current: BackupData, incoming: BackupData): BackupDa
   if (incoming.collections) out.collections = mergeById(current.collections, incoming.collections);
   if (incoming.history) {
     const limit = incoming.maxHistory ?? current.maxHistory ?? 100;
-    out.history = mergeById(current.history, incoming.history)
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, limit);
+    out.history = fitHistory(
+      mergeById(current.history, incoming.history).sort((a, b) => b.timestamp - a.timestamp),
+      limit,
+    );
   }
   if (incoming.activeEnvId !== undefined) out.activeEnvId = incoming.activeEnvId;
   return out;
