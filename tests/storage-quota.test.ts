@@ -29,15 +29,17 @@ describe('background history budget', () => {
     return result;
   }
 
-  it('300 sends with 64 KB bodies stay inside the history budget (before 0.8.1 they filled the 10 MB quota)', async () => {
+  // 120 x 64 KB = 7.7 MB offered, nearly twice the budget. (The real-Chrome run, tests/e2e/storage-budget.e2e.mjs,
+  // sends 300.) The fake browser has no getBytesInUse, so each send measures the store as JSON: give it time on CI.
+  it('120 sends with 64 KB bodies stay inside the history budget (before 0.8.1 history grew until the 10 MB quota)', async () => {
     await loadBackground();
     await fakeBrowser.storage.local.set({ maxHistory: 1000 });
-    for (let i = 0; i < 300; i++) await send({ action: 'addHistory', entry: big(i) });
+    for (let i = 0; i < 120; i++) await send({ action: 'addHistory', entry: big(i) });
     const history = await storedHistory();
     expect(jsonBytes(history)).toBeLessThanOrEqual(HISTORY_BYTE_BUDGET);
-    expect(history[0]!.id).toBe('h299'); // newest first
+    expect(history[0]!.id).toBe('h119'); // newest first
     expect(history.length).toBeGreaterThan(50);
-  });
+  }, 30_000);
 
   it('a quota refusal retries with half the budget, so the send is still recorded', async () => {
     await loadBackground();
