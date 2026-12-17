@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.8.0...browser-api-client-v0.8.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* history can no longer fill storage and silently lose saved work ([#59](https://github.com/brightbar-dev/browser-api-client/issues/59)) ([222b154](https://github.com/brightbar-dev/browser-api-client/commit/222b154afaaefc99e2f4fc3e176b5208ba21f7d9))
+
 ## [0.8.0](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.7.1...browser-api-client-v0.8.0) (2026-12-06)
 
 
