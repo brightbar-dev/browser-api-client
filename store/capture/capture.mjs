@@ -140,14 +140,29 @@ for (const name of ['Get customer', 'Create order']) {
   await sendAndWait();
 }
 
-// 2. Environments with {{variables}}.
+// 2. Restricted headers (0.8.0): Cookie, Origin and Referer sent on one request, with the permission note showing.
+await page2.evaluate(async () => {
+  const { collections } = await chrome.storage.local.get('collections');
+  const r = collections[0].folders.find((f) => f.id === 'f-orders').requests.find((q) => q.id === 'r-get');
+  r.headers = [
+    { key: 'Accept', value: 'application/json', enabled: true },
+    { key: 'Cookie', value: 'session=9c41e2d7; theme=dark', enabled: true },
+    { key: 'Origin', value: 'https://app.example.com', enabled: true },
+    { key: 'Referer', value: 'https://app.example.com/orders', enabled: true },
+  ];
+  await chrome.storage.local.set({ collections, layout: { sidebarOpen: true, sidebarWidth: 276, sidebarPanel: 'collections', requestFraction: 0.5 } });
+});
+await page2.reload();
+await page2.waitForSelector('.bac-app');
 await tree('Get order').click();
 await page2.locator('#bac-req-tab-headers').click();
-await page2.locator('.bac-header [aria-label="Edit the active environment"]').click();
-await page2.locator('dialog.bac-dialog').waitFor();
+await sendAndWait();
+await page2.mouse.move(640, 790);
 await page2.waitForTimeout(300);
-await toPng('02-environments-variables');
-await page2.locator('dialog.bac-dialog').getByRole('button', { name: 'Done' }).click();
+await toPng('02-restricted-headers');
+await page2.evaluate(() => chrome.storage.local.set({ layout: { sidebarOpen: true, sidebarWidth: 276, sidebarPanel: 'collections', requestFraction: 0.36 } }));
+await page2.reload();
+await page2.waitForSelector('.bac-app');
 
 // 3. Collection run with pass/fail.
 await page2.getByRole('button', { name: 'Actions for Storefront API' }).click();
