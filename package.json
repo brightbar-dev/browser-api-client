@@ -4,7 +4,7 @@
   "private": true,
   "version": "0.8.1",
   "type": "module",
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.10.0",
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt --browser firefox",
@@ -16,7 +16,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "8.4.2",
     "vitest": "^5.1.2",
     "wxt": "^0.21.5"
