@@ -3205,6 +3205,21 @@
       }
     }
   },
+  "optionsStorageUsageNoQuota": {
+    "message": "Using $USED$ (history: $HISTORY$). History never takes more than $BUDGET$; its oldest entries make way for new ones.",
+    "description": "Settings, History section: storage meter in Firefox, which sets no storage quota, so the meter shows what is used and no limit. $1 used, $2 history's share, $3 history's budget (each like \"2.4 MB\")",
+    "placeholders": {
+      "used": {
+        "content": "$1"
+      },
+      "history": {
+        "content": "$2"
+      },
+      "budget": {
+        "content": "$3"
+      }
+    }
+  },
   "optionsImportFailed": {
     "message": "The backup was not imported: $ERROR$",
     "description": "Settings, Backup section: status when importing a backup could not be stored; $1 is the browser's error",
