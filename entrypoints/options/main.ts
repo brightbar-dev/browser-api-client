@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { BACKUP_KEYS, clampMaxHistory, clampRequestTimeout, createBackup, describeImport, mergeBackup, parseBackup, type BackupData } from '@/utils/backup';
 import { t, tParts } from '@/utils/i18n';
-import { formatMegabytes, HISTORY_BYTE_BUDGET, jsonBytes, STORAGE_LOCAL_QUOTA } from '@/utils/storage-budget';
+import { formatMegabytes, HISTORY_BYTE_BUDGET, jsonBytes, storageQuotaFor } from '@/utils/storage-budget';
 
 /**
  * Fill each [data-i18n] element from messages.json. The English in the HTML stays as the
@@ -30,13 +30,12 @@ async function showStorageUsage() {
   const all = await browser.storage.local.get(null);
   const local = browser.storage.local as typeof browser.storage.local & { getBytesInUse?: (keys: null) => Promise<number> };
   const used = typeof local.getBytesInUse === 'function' ? await local.getBytesInUse(null).catch(() => jsonBytes(all)) : jsonBytes(all);
-  storageUsage.textContent = t(
-    'optionsStorageUsage',
-    formatMegabytes(used),
-    formatMegabytes(STORAGE_LOCAL_QUOTA),
-    formatMegabytes(jsonBytes(all.history ?? [])),
-    formatMegabytes(HISTORY_BYTE_BUDGET),
-  );
+  const quota = storageQuotaFor();
+  const history = formatMegabytes(jsonBytes(all.history ?? []));
+  const budget = formatMegabytes(HISTORY_BYTE_BUDGET);
+  storageUsage.textContent = quota === null
+    ? t('optionsStorageUsageNoQuota', formatMegabytes(used), history, budget)
+    : t('optionsStorageUsage', formatMegabytes(used), formatMegabytes(quota), history, budget);
 }
 
 function applyTheme(theme: string) {

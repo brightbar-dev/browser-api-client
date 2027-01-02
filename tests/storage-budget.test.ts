@@ -1,7 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { fitHistory, formatMegabytes, HISTORY_BYTE_BUDGET, HISTORY_ENTRY_LIMIT, historyBudget, isQuotaError, jsonBytes, STORAGE_HEADROOM, STORAGE_LOCAL_QUOTA } from '../utils/storage-budget';
+import { fitHistory, formatMegabytes, HISTORY_BYTE_BUDGET, HISTORY_ENTRY_LIMIT, historyBudget, isQuotaError, jsonBytes, STORAGE_HEADROOM, STORAGE_LOCAL_QUOTA, storageQuotaFor } from '../utils/storage-budget';
+import { formatMessage, type MessageEntry } from '../utils/i18n';
+import english from '../public/_locales/en/messages.json';
 
 const entry = (i: number, bodyBytes: number) => ({ id: `h${i}`, timestamp: i, response: { body: 'x'.repeat(bodyBytes) } });
+
+// The storage meter, per browser (report 20261217-055344: Firefox showed Chrome's "of 10 MB").
+describe('storage meter quota, per browser', () => {
+  it('Chrome (and other Chromium browsers) shows the 10 MB quota, as before', () => {
+    expect(storageQuotaFor(false)).toBe(STORAGE_LOCAL_QUOTA);
+    expect(storageQuotaFor(false)).toBe(10 * 1024 * 1024);
+  });
+
+  it('Firefox sets no quota, so the meter shows usage and no limit', () => {
+    expect(storageQuotaFor(true)).toBeNull();
+  });
+
+  it('Chrome keeps its message: it still names the quota', () => {
+    const msg = (english as Record<string, MessageEntry>).optionsStorageUsage!;
+    expect(msg.message).toContain('of $QUOTA$');
+    expect(formatMessage(msg.message, ['2.1 MB', '10 MB', '0.4 MB', '4.0 MB'], msg.placeholders)).toBe(
+      'Using 2.1 MB of 10 MB (history: 0.4 MB). History never takes more than 4.0 MB; its oldest entries make way for new ones.',
+    );
+  });
+
+  it('Firefox renders usage with no quota in the text', () => {
+    const msg = (english as Record<string, MessageEntry>).optionsStorageUsageNoQuota!;
+    expect(msg.message).not.toMatch(/QUOTA/i);
+    expect(formatMessage(msg.message, ['2.1 MB', '0.4 MB', '4.0 MB'], msg.placeholders)).toBe(
+      'Using 2.1 MB (history: 0.4 MB). History never takes more than 4.0 MB; its oldest entries make way for new ones.',
+    );
+  });
+});
 
 describe('jsonBytes', () => {
   it('counts UTF-8 bytes of the JSON, as the storage quota does', () => {

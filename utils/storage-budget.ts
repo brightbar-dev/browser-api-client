@@ -12,6 +12,15 @@
 /** storage.local's quota in Chrome without `unlimitedStorage` (chrome.storage.local.QUOTA_BYTES). */
 export const STORAGE_LOCAL_QUOTA = 10 * 1024 * 1024;
 
+/**
+ * The quota the storage meter shows, or null where the browser sets none. Chrome caps storage.local at
+ * STORAGE_LOCAL_QUOTA; Firefox sets no quota, so "of 10 MB" there would state a limit that does not exist
+ * (report 20261217-055344). Chromium-based browsers keep the quota. Firefox shows usage only.
+ */
+export function storageQuotaFor(isFirefox = import.meta.env.BROWSER === 'firefox'): number | null {
+  return isFirefox ? null : STORAGE_LOCAL_QUOTA;
+}
+
 /** The most history may take, leaving the rest of the quota for what the user saved. */
 export const HISTORY_BYTE_BUDGET = 4 * 1024 * 1024;
 
