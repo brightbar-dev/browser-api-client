@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.8.1...browser-api-client-v0.8.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **ui:** Firefox storage meter shows usage, not Chrome's 10 MB quota ([#65](https://github.com/brightbar-dev/browser-api-client/issues/65)) ([78ef6bc](https://github.com/brightbar-dev/browser-api-client/commit/78ef6bc12fc802ec6ae5bd5a6de5b802cdf8855d))
+
 ## [0.8.1](https://github.com/brightbar-dev/browser-api-client/compare/browser-api-client-v0.8.0...browser-api-client-v0.8.1) (2026-12-17)
 
 
