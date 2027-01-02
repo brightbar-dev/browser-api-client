@@ -26,5 +26,19 @@
     ],
     "small_promo_tile": "store/promo/small-440x280.png",
     "marquee_promo_tile": "store/promo/marquee-1400x560.png"
+  },
+  "privacy_practices": {
+    "status": "Prepared for the January 2027 Privacy practices section. Not yet saved to the dashboard.",
+    "source": "https://developer.chrome.com/blog/cws-updates-dec-2026",
+    "no_user_data": false,
+    "collection_categories": [
+      "Authentication information",
+      "Website content"
+    ],
+    "reasons": {
+      "Authentication information": "OAuth tokens and the credentials the user enters are kept on the device and sent only to the endpoints the user sets. Nothing goes to the developer.",
+      "Website content": "Request and response bodies are kept in history on the device and sent only to the endpoints the user sets. Nothing goes to the developer."
+    },
+    "note": "Google's published pages (read 2027-01-01) do not name the data categories or the certification wording. Confirm the names on the item's Privacy practices tab before saving."
   }
 }
